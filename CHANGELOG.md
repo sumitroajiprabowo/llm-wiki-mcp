@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.2.1
+
+### Fixes
+
+- Fix crash on startup for new installs (`StdioServerTransport` moved to `@modelcontextprotocol/server/stdio`)
+- Report the real package version in `--version`, `--help`, and the MCP server info
+- Update dependencies with known vulnerabilities
+
+### CI
+
+- Test the packed package as a fresh install, without the lockfile
+
 ## 0.1.5
 
 ### Features

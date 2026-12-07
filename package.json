@@ -1,6 +1,6 @@
 {
   "name": "llm-wiki-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MCP server for building and maintaining LLM-powered knowledge wikis",
   "type": "module",
   "main": "dist/server.js",
@@ -24,6 +24,7 @@
     "format": "prettier --write src/ tests/",
     "format:check": "prettier --check src/ tests/",
     "type-check": "tsc --noEmit",
+    "test:install": "node scripts/test-install.mjs",
     "prepublishOnly": "npm run type-check && npm run lint && npm test && npm run build"
   },
   "keywords": [
@@ -57,8 +58,8 @@
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",
-    "@modelcontextprotocol/node": "^2.0.0-alpha.2",
-    "@modelcontextprotocol/server": "^2.0.0-alpha.2",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "glob": "^13.0.6",
     "gray-matter": "^4.0.3",
     "js-yaml": "^4.1.1",
