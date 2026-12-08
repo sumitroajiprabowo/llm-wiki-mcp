@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.0
+
+### Changes
+
+- `wiki_search` returns paths such as `wiki/page.md`, which the other tools accept
+- New pages with non-Latin titles keep their letters in the file name. Existing files are not renamed
+- `wiki_create_page` and `wiki_update_page` reject invalid YAML frontmatter
+- `wiki_lint` checks Markdown links by path instead of link text, and lists pages with invalid YAML under `invalid_frontmatter`
+- Custom page types have their own section in `index.md`
+
+### Fixes
+
+- Accept page paths on Windows
+- Keep the HTTP server running after a request with invalid JSON, and support closing a session with DELETE
+- Stop lint from reporting headings, attachments, and web links as broken links
+- Keep lint and search working when a page has invalid YAML or a numeric title
+- Update `index.md` when a page changes
+- Make search work when qmd is installed
+
 ## 0.3.0
 
 ### Features
