@@ -9,7 +9,6 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    environment: ci
 
     permissions:
       contents: write
@@ -50,10 +49,11 @@ jobs:
             exit 1
           fi
 
+      - name: Upgrade npm (trusted publishing needs >= 11.5.1)
+        run: npm install -g npm@^11.5.1
+
       - name: Publish to npm
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
