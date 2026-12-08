@@ -41,4 +41,14 @@ paths:
     writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), 'linkStyle: "invalid"');
     expect(() => loadSchema(TEST_DIR)).toThrow();
   });
+
+  it.each(['', '# only a comment\n'])('returns defaults for a config file with %j', (content) => {
+    writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), content);
+    expect(loadSchema(TEST_DIR)).toEqual(DEFAULT_SCHEMA);
+  });
+
+  it.each(['just text', '- a list'])('explains that %j is not a config', (content) => {
+    writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), content);
+    expect(() => loadSchema(TEST_DIR)).toThrow('must contain settings');
+  });
 });
