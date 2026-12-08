@@ -28,8 +28,6 @@ interface Services {
  */
 export function registerTools(server: McpServer, services: Services): void {
   const { wikiManager, linkResolver, searchProvider, schema, vaultPath } = services;
-  // Pre-compute the absolute wiki directory used by search and lint tools
-  const wikiDir = `${vaultPath}/${schema.paths.wiki}`;
 
   server.registerTool(
     'wiki_init',
@@ -158,7 +156,12 @@ export function registerTools(server: McpServer, services: Services): void {
       }),
     },
     async ({ query, max_results }) => {
-      const result = await handleSearch({ query, max_results }, searchProvider, wikiDir);
+      const result = await handleSearch(
+        { query, max_results },
+        searchProvider,
+        vaultPath,
+        schema.paths.wiki,
+      );
       return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
     },
   );

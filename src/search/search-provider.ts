@@ -14,6 +14,6 @@ export interface SearchProvider {
   /** Builds or refreshes the search index for the given wiki directory. */
   index(wikiDir: string): Promise<void>;
 
-  /** Executes a search query and returns ranked results. */
+  /** Executes a search query and returns ranked results, with paths relative to `wikiDir`. */
   search(query: string, options: SearchOptions): Promise<SearchResult[]>;
 }
