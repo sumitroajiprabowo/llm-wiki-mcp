@@ -30,6 +30,28 @@ function parsePagePath(url: string): string | undefined {
   }
 }
 
+/** Removes fenced code blocks and inline code that looks like a link, such as `[[ -f file ]]`. */
+function removeCode(content: string): string {
+  let fence = '';
+  const text = content.split(/\r?\n/).filter((line) => {
+    // A fence can be inside a quote or start a list item
+    const [, marker, rest] = line.match(/^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})(.*)$/) ?? [];
+    if (fence) {
+      if (marker?.startsWith(fence) && !rest.trim()) fence = '';
+      return false;
+    }
+    if (marker && !(marker[0] === '`' && rest.includes('`'))) fence = marker;
+    return !fence;
+  });
+
+  // Inline code ends at the same number of backticks, within one paragraph
+  return text
+    .join('\n')
+    .replace(/(?<!`)(`+)(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\1(?!`)/g, (code) =>
+      code.includes('[') ? '' : code,
+    );
+}
+
 /**
  * Creates and parses inter-page links in either wikilink (`[[…]]`) or
  * standard Markdown (`[…](…)`) style, depending on user configuration.
@@ -126,8 +148,9 @@ export class LinkResolver {
     return link.path ?? link.target.replace(/#.*$/, '').trim();
   }
 
-  /** Extracts all inter-page links from the given Markdown content. */
-  parseLinks(content: string): ParsedLink[] {
+  /** Extracts all inter-page links from the given Markdown content, except those in code. */
+  parseLinks(markdown: string): ParsedLink[] {
+    const content = removeCode(markdown);
     const links: ParsedLink[] = [];
 
     if (this.linkStyle === 'wikilink') {
