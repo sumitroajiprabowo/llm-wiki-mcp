@@ -4,8 +4,8 @@ import type { ParsedLink } from '../config/types.js';
 
 /** Matches `[[Target]]` or `[[Target|Display]]` wikilinks. */
 const WIKILINK_REGEX = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
-/** Matches standard `[text](url)` Markdown links. */
-const MDLINK_REGEX = /\[([^\]]+)\]\(([^)]+)\)/g;
+/** Matches standard `[text](url)` Markdown links. The text can contain escaped or paired brackets. */
+const MDLINK_REGEX = /\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\)/g;
 /** Matches files that Obsidian embeds or links to, but that are not wiki pages. */
 const ATTACHMENT_REGEX =
   /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf|mp3|wav|m4a|ogg|flac|mp4|webm|mov|mkv|canvas|base)$/i;
@@ -78,9 +78,10 @@ export class LinkResolver {
   /**
    * Generates a link string pointing to the given page title, using the configured link style.
    * Markdown links use `targetPath` when given, otherwise the default path for the title.
+   * Titles with brackets or `|` always get a Markdown link, because wikilinks cannot contain them.
    */
   createLink(targetTitle: string, displayText?: string, targetPath?: string): string {
-    if (this.linkStyle === 'wikilink') {
+    if (this.linkStyle === 'wikilink' && !/[[\]|]/.test(targetTitle)) {
       if (displayText) {
         return `[[${targetTitle}|${displayText}]]`;
       }
@@ -91,7 +92,7 @@ export class LinkResolver {
       .replaceAll('#', '%23')
       .replaceAll('(', '%28')
       .replaceAll(')', '%29');
-    const text = displayText ?? targetTitle;
+    const text = (displayText ?? targetTitle).replace(/[[\]\\]/g, '\\$&');
     return `[${text}](${path})`;
   }
 

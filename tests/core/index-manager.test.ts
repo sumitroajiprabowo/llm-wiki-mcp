@@ -142,4 +142,44 @@ describe('IndexManager', () => {
       ['wiki/odd.md', 'constructor', ''],
     ]);
   });
+
+  it.each(['wikilink', 'markdown'] as const)(
+    'keeps titles with special characters when the %s index is saved again',
+    async (linkStyle) => {
+      const manager = new IndexManager(TEST_DIR, new LinkResolver(linkStyle, 'wiki'));
+      const titles = ['Array[0]', 'A | B', 'a]b', '[x', 'C:\\dir', 'C:\\[x]\\', 'Plain'];
+      const entries = titles.map((title, i) => ({
+        title,
+        path: `wiki/${i}.md`,
+        pageType: 'concept',
+        summary: 'See [[Other]] and [x](y.md)',
+      }));
+      for (const entry of entries) await manager.addEntry(entry);
+      await manager.rebuild(await manager.read());
+      expect(await manager.read()).toEqual(entries);
+    },
+  );
+
+  it('repairs entries that older versions wrote without escaping', async () => {
+    writeFileSync(
+      join(TEST_DIR, 'index.md'),
+      '## Concepts\n- [[Array[0]]] — A. <!-- path: wiki/a.md -->\n- [Map[x]](wiki/b.md) — B. <!-- path: wiki/b.md -->\n',
+    );
+    const manager = new IndexManager(TEST_DIR, linkResolver);
+    expect((await manager.read()).map((e) => [e.title, e.path, e.summary])).toEqual([
+      ['Array[0]', 'wiki/a.md', 'A.'],
+      ['Map[x]', 'wiki/b.md', 'B.'],
+    ]);
+  });
+
+  it('writes a title with a line break on one line', async () => {
+    const manager = new IndexManager(TEST_DIR, linkResolver);
+    await manager.addEntry({
+      title: 'A\nB',
+      path: 'wiki/a-b.md',
+      pageType: 'concept',
+      summary: '',
+    });
+    expect((await manager.read()).map((e) => e.title)).toEqual(['A B']);
+  });
 });
