@@ -207,7 +207,7 @@ git push origin main --tags
 
 Pushing a `v*` tag triggers CI to run tests, build, publish to npm, and create a GitHub Release automatically.
 
-**Setup:** Add your npm token as `NPM_TOKEN` in GitHub repo Settings → Secrets → Actions.
+**Setup:** Add `publish.yml` in this repo as a [trusted publisher](https://docs.npmjs.com/trusted-publishers) in the npm package settings. No npm token is needed.
 
 ## Obsidian Integration
 

@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## 0.2.1
+## 0.2.2
+
+Includes the changes tagged as 0.2.1, which was never published to npm.
 
 ### Fixes
 
@@ -15,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### CI
 
 - Test the packed package as a fresh install, without the lockfile
+- Publish to npm with trusted publishing instead of a token
 
 ## 0.1.5
 
