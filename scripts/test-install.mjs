@@ -63,8 +63,9 @@ async function testHttp() {
     child.stderr.on('data', (data) => String(data).includes('running (http)') && resolve());
     child.once('exit', () => reject(new Error('HTTP server exited early')));
   });
+  const url = `http://127.0.0.1:${port}/mcp`;
   const post = (message, headers = {}) =>
-    fetch(`http://127.0.0.1:${port}/mcp`, {
+    fetch(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -74,6 +75,10 @@ async function testHttp() {
       body: JSON.stringify(message),
     });
 
+  // Invalid JSON must not stop the server
+  const invalid = await fetch(url, { method: 'POST', body: '{' });
+  assert.equal(invalid.status, 400);
+
   const response = await post(initialize);
   assert.equal(response.status, 200);
   assert((await response.text()).includes(`"version":"${version}"`));
@@ -81,6 +86,11 @@ async function testHttp() {
   await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session);
   const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session);
   assert((await list.text()).includes('wiki_create_page'));
+
+  const closed = await fetch(url, { method: 'DELETE', headers: session });
+  assert.equal(closed.status, 200);
+  const afterClose = await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, session);
+  assert.equal(afterClose.status, 400);
 }
 
 const timeout = setTimeout(() => {
