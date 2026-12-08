@@ -17,12 +17,13 @@ export class LinkResolver {
     private wikiDir: string,
   ) {}
 
-  /** Converts a page title into a URL-safe slug for use in file names and paths. */
+  /** Converts a page title into a slug for file names, keeping letters of any script. */
   slugify(title: string): string {
     return title
+      .normalize('NFC')
       .toLowerCase()
       .trim()
-      .replace(/[^a-z0-9\s-]/g, '')
+      .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '')
       .replace(/\s+/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '');
