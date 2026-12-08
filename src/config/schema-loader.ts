@@ -12,7 +12,7 @@ import { DEFAULT_SCHEMA, type WikiSchema } from './types.js';
  *
  * @param vaultPath - Absolute path to the vault root directory
  * @returns A fully populated WikiSchema
- * @throws If `linkStyle` is present but not a recognized value
+ * @throws If the file does not contain settings, or `linkStyle` is not a recognized value
  */
 export function loadSchema(vaultPath: string): WikiSchema {
   const configPath = join(vaultPath, '.wiki-schema.yaml');
@@ -23,7 +23,11 @@ export function loadSchema(vaultPath: string): WikiSchema {
   }
 
   const raw = readFileSync(configPath, 'utf-8');
-  const parsed = yaml.load(raw) as Partial<WikiSchema>;
+  // An empty file, or one with only comments, loads as undefined
+  const parsed = (yaml.load(raw) ?? {}) as Partial<WikiSchema>;
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('.wiki-schema.yaml must contain settings such as "name: My Wiki"');
+  }
 
   // Validate early so typos surface as clear error messages
   if (parsed.linkStyle && parsed.linkStyle !== 'wikilink' && parsed.linkStyle !== 'markdown') {
