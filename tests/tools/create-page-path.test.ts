@@ -102,7 +102,7 @@ describe('wiki_create_page with path', () => {
   it('rejects a symlinked folder', async () => {
     const { wikiManager } = createServices();
     mkdirSync(join(TEST_DIR, 'outside'));
-    symlinkSync(join(TEST_DIR, 'outside'), join(TEST_DIR, 'wiki/link'));
+    symlinkSync(join(TEST_DIR, 'outside'), join(TEST_DIR, 'wiki/link'), 'junction');
     await expect(
       handleCreatePage(
         { title: 'Page', content: page('Page'), path: 'wiki/link/sub/page.md' },

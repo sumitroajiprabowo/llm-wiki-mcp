@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 /**
  * Validates that a resolved path stays within the vault root directory.
@@ -13,7 +13,10 @@ export function safePath(vaultPath: string, userPath: string): string {
   const root = resolve(vaultPath);
   const resolved = resolve(root, userPath);
 
-  if (!resolved.startsWith(root + '/') && resolved !== root) {
+  const fromRoot = relative(root, resolved);
+
+  // On Windows, `relative` returns an absolute path when the drives differ
+  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
     throw new Error('Path must be within the vault');
   }
 
