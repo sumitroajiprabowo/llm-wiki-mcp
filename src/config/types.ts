@@ -72,8 +72,10 @@ export interface LogFilter {
 export interface ParsedLink {
   /** The original raw text of the link as it appears in Markdown. */
   raw: string;
-  /** The resolved target path or page title the link points to. */
+  /** The page title a wikilink points to, or the text of a Markdown link. */
   target: string;
+  /** The file a Markdown link points to, without its heading. */
+  path?: string;
   /** Optional display text that differs from the target. */
   displayText?: string;
 }

@@ -57,11 +57,13 @@ describe('LinkResolver — markdown mode', () => {
       {
         raw: '[Transformer Architecture](wiki/transformer-architecture.md)',
         target: 'Transformer Architecture',
+        path: 'wiki/transformer-architecture.md',
         displayText: undefined,
       },
       {
         raw: '[Vaswani et al](wiki/attention-is-all-you-need.md)',
         target: 'Vaswani et al',
+        path: 'wiki/attention-is-all-you-need.md',
         displayText: undefined,
       },
     ]);

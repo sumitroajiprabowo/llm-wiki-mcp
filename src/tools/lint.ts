@@ -50,10 +50,10 @@ export async function handleLint(
 
   const files = listPages(wikiDir).map((f) => `${schema.paths.wiki}/${f}`);
 
-  // First pass: build lookup maps and record all inbound link targets
+  // First pass: build lookup maps
+  const fileSet = new Set(files);
   const titleToPath = new Map<string, string>();
-  const pathToTitle = new Map<string, string>();
-  const inboundLinks = new Set<string>();
+  const linkedPages = new Set<string>();
   const brokenLinks: BrokenLink[] = [];
   const pagesWithoutFrontmatter: string[] = [];
 
@@ -65,42 +65,34 @@ export async function handleLint(
     // Fall back to the filename (without extension) when frontmatter has no title
     const title = (parsed.data.title as string) ?? file.replace(/.*\//, '').replace('.md', '');
     titleToPath.set(title, file);
-    pathToTitle.set(file, title);
 
     if (Object.keys(parsed.data).length === 0) {
       pagesWithoutFrontmatter.push(file);
     }
-
-    const links = linkResolver.parseLinks(raw);
-    for (const link of links) {
-      inboundLinks.add(link.target);
-    }
   }
 
-  // Second pass: identify orphans (pages no other page links to)
-  const orphanPages: string[] = [];
+  // Second pass: follow every link, recording linked pages and broken links
   const missingPagesSet = new Set<string>();
 
-  for (const file of files) {
-    const title = pathToTitle.get(file)!;
-    if (!inboundLinks.has(title)) {
-      orphanPages.push(file);
-    }
-  }
-
-  // Third pass: detect broken links (targets that don't resolve to any existing page)
   for (const file of files) {
     const absPath = join(vaultPath, file);
     const raw = readFileSync(absPath, 'utf-8');
     const links = linkResolver.parseLinks(raw);
 
     for (const link of links) {
-      if (!titleToPath.has(link.target)) {
-        brokenLinks.push({ from: file, to: link.target });
-        missingPagesSet.add(link.target);
+      const page = linkResolver.resolveLink(link, file, fileSet, titleToPath);
+      if (page) {
+        linkedPages.add(page);
+      } else {
+        const target = linkResolver.describeTarget(link);
+        brokenLinks.push({ from: file, to: target });
+        missingPagesSet.add(target);
       }
     }
   }
+
+  // Orphans are pages that no page links to
+  const orphanPages = files.filter((file) => !linkedPages.has(file));
 
   // Check the root index for links that point to deleted or renamed pages
   const staleIndexEntries: string[] = [];
@@ -109,7 +101,7 @@ export async function handleLint(
     const indexContent = readFileSync(indexPath, 'utf-8');
     const indexLinks = linkResolver.parseLinks(indexContent);
     for (const link of indexLinks) {
-      if (!titleToPath.has(link.target)) {
+      if (!linkResolver.resolveLink(link, 'index.md', fileSet, titleToPath)) {
         staleIndexEntries.push(link.target);
       }
     }

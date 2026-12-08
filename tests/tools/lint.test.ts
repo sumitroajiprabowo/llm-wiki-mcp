@@ -57,4 +57,35 @@ describe('wiki_lint handler', () => {
     const result = await handleLint({ scope: 'full' }, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.pages_without_frontmatter).toContain('wiki/no-fm.md');
   });
+
+  it('understands headings, aliases in tables, and attachments in wikilinks', async () => {
+    writeFileSync(
+      join(WIKI_DIR, 'a.md'),
+      '---\ntitle: A\n---\n[[B#Usage]] [[C#]] [[#Local]] ![[image.png]] [[paper.pdf]] [[Gone#Part]]\n| [[D\\|alias]] |',
+      'utf-8',
+    );
+    for (const title of ['B', 'C#', 'D']) {
+      const file = `${title.replace('#', 'sharp')}.md`;
+      writeFileSync(join(WIKI_DIR, file), `---\ntitle: "${title}"\n---\n`, 'utf-8');
+    }
+    const linkResolver = new LinkResolver('wikilink', 'wiki');
+    const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'Gone' }]);
+    expect(result.orphan_pages).toEqual(['wiki/a.md']);
+  });
+
+  it('checks markdown links by path and ignores links outside the wiki', async () => {
+    mkdirSync(join(WIKI_DIR, 'sub'));
+    writeFileSync(
+      join(WIKI_DIR, 'a.md'),
+      '---\ntitle: A\n---\n[from root](wiki/b.md) [relative](sub/my%20page.md#part "Tip") [B](wiki/gone.md) [web](https://example.com/x.md) [top](#top) ![image](raw/assets/x.png)',
+      'utf-8',
+    );
+    writeFileSync(join(WIKI_DIR, 'b.md'), '---\ntitle: B\n---\n', 'utf-8');
+    writeFileSync(join(WIKI_DIR, 'sub/my page.md'), '---\ntitle: C\n---\n[up](../b.md)', 'utf-8');
+    const linkResolver = new LinkResolver('markdown', 'wiki');
+    const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'wiki/gone.md' }]);
+    expect(result.orphan_pages).toEqual(['wiki/a.md']);
+  });
 });
