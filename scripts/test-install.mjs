@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +59,10 @@ async function testHttp() {
   const { port } = probe.address();
   await new Promise((resolve) => probe.close(resolve));
 
-  const child = start('--transport', 'http', '--port', String(port));
+  const child = start(
+    ...['--transport', 'http', '--port', String(port)],
+    ...['--allowed-host', 'wiki.example.com', '--allowed-host', 'other.example.com'],
+  );
   await new Promise((resolve, reject) => {
     child.stderr.on('data', (data) => String(data).includes('running (http)') && resolve());
     child.once('exit', () => reject(new Error('HTTP server exited early')));
@@ -74,6 +78,24 @@ async function testHttp() {
       },
       body: JSON.stringify(message),
     });
+
+  // fetch cannot set the Host header
+  const statusFor = (headers) =>
+    new Promise((resolve, reject) => {
+      request(url, { headers }, (res) => resolve(res.resume().statusCode))
+        .on('error', reject)
+        .end();
+    });
+  // Without a session, an accepted request gets 400 and a rejected one 403
+  assert.equal(await statusFor({}), 400);
+  assert.equal(await statusFor({ host: `localhost:${port}` }), 400);
+  assert.equal(await statusFor({ host: 'wiki.example.com' }), 400);
+  assert.equal(
+    await statusFor({ host: 'other.example.com', origin: 'https://other.example.com' }),
+    400,
+  );
+  assert.equal(await statusFor({ host: 'evil.example' }), 403);
+  assert.equal(await statusFor({ origin: 'https://evil.example' }), 403);
 
   // Invalid JSON must not stop the server
   const invalid = await fetch(url, { method: 'POST', body: '{' });

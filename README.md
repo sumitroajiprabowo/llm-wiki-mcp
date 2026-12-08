@@ -144,6 +144,8 @@ llm-wiki-mcp --vault ./my-wiki --transport http --port 3000
 
 This serves an MCP-compliant endpoint at `http://127.0.0.1:3000/mcp`.
 
+Only requests for `localhost` are accepted. Behind a reverse proxy, add its hostname with `--allowed-host wiki.example.com`. The server has no login, so the proxy must handle authentication.
+
 ## Search
 
 llm-wiki-mcp supports two search backends:

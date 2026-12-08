@@ -19,6 +19,8 @@ Options:
   -v, --vault <path>          Path to wiki vault (default: current directory)
   -t, --transport <type>      Transport: "stdio" or "http" (default: stdio)
   -p, --port <number>         Port for HTTP transport (default: 3000)
+  --allowed-host <hostname>   Hostname to accept over HTTP besides localhost, for use
+                              behind a reverse proxy (can be repeated)
   --help                      Show this help message
   --version                   Show version number
 
@@ -45,6 +47,7 @@ async function main() {
       vault: { type: 'string', short: 'v' },
       transport: { type: 'string', short: 't', default: 'stdio' },
       port: { type: 'string', short: 'p', default: '3000' },
+      'allowed-host': { type: 'string', multiple: true },
       help: { type: 'boolean' },
       version: { type: 'boolean' },
     },
@@ -97,14 +100,25 @@ async function main() {
 
     // Lazy-import HTTP-only deps so the stdio path stays lightweight
     const { createServer: createHttpServer } = await import('node:http');
-    const { NodeStreamableHTTPServerTransport } = await import('@modelcontextprotocol/node');
-    const { isInitializeRequest } = await import('@modelcontextprotocol/server');
+    const { NodeStreamableHTTPServerTransport, hostHeaderValidation, originValidation } =
+      await import('@modelcontextprotocol/node');
+    const { isInitializeRequest, localhostAllowedHostnames } =
+      await import('@modelcontextprotocol/server');
     const { randomUUID } = await import('node:crypto');
+
+    // Websites open in the user's browser can reach localhost, so check where requests come from
+    const extraHosts = [values['allowed-host'] ?? []].flat().map(String);
+    const allowedHosts = [...localhostAllowedHostnames(), ...extraHosts];
+    const isAllowedHost = hostHeaderValidation(allowedHosts);
+    const isAllowedOrigin = originValidation(allowedHosts);
 
     // Map of active session IDs to their transports for request routing
     const transports: Record<string, InstanceType<typeof NodeStreamableHTTPServerTransport>> = {};
 
     const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+      // These checks answer the request themselves when they reject it
+      if (!isAllowedHost(req, res) || !isAllowedOrigin(req, res)) return;
+
       // All MCP traffic is routed through the /mcp endpoint
       if (req.url !== '/mcp') {
         res.writeHead(404);
