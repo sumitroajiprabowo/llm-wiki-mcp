@@ -149,7 +149,7 @@ export function registerTools(server: McpServer, services: Services): void {
     'wiki_search',
     {
       title: 'Search Wiki',
-      description: 'Search across wiki pages using text or semantic search',
+      description: 'Search across wiki pages by keyword',
       inputSchema: z.object({
         query: z.string().describe('Search query'),
         max_results: z.number().optional().describe('Maximum results to return (default: 10)'),

@@ -1,66 +1,78 @@
 import { execFile } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type { SearchResult, SearchOptions } from '../config/types.js';
 import type { SearchProvider } from './search-provider.js';
+import { SimpleProvider } from './simple-provider.js';
+import { parsePage } from '../utils/parse-page.js';
 
 const execFileAsync = promisify(execFile);
 
+/** Runs qmd in the given folder and returns its output. Never uses a shell. */
+async function runQmd(args: string[], cwd?: string): Promise<string> {
+  const options = { cwd, timeout: 30_000, maxBuffer: 10 * 1024 * 1024 };
+  return (await execFileAsync('qmd', args, options)).stdout;
+}
+
 /**
- * Search provider backed by the `qmd` CLI tool.
- * `qmd` provides fast full-text indexed search over Markdown files.
- * Only usable when the `qmd` binary is installed on the host system.
+ * Search provider backed by the `qmd` CLI, which ranks results with a full-text index.
+ * The user adds the wiki folder to qmd with `qmd collection add`. Until then, or when
+ * qmd finds nothing in this wiki, simple search is used instead.
  */
 export class QmdProvider implements SearchProvider {
   name = 'qmd';
+  private fallback = new SimpleProvider();
 
-  /** Checks whether the `qmd` binary exists on PATH. */
+  constructor(private run = runQmd) {}
+
+  /** Checks whether qmd can be started. */
   async available(): Promise<boolean> {
     try {
-      await execFileAsync('which', ['qmd']);
+      await this.run(['--version']);
       return true;
     } catch {
       return false;
     }
   }
 
-  /** Rebuilds the qmd search index for the given wiki directory. */
-  async index(wikiDir: string): Promise<void> {
-    try {
-      await execFileAsync('qmd', ['index', '--dir', wikiDir]);
-    } catch (err) {
-      throw new Error(`qmd index failed: ${err}`);
-    }
+  /** No-op: `qmd update` covers all of the user's collections, so the user runs it. */
+  async index(): Promise<void> {
+    // no-op
   }
 
-  /** Delegates search to the qmd CLI and normalizes its JSON output. */
   async search(query: string, options: SearchOptions): Promise<SearchResult[]> {
+    const results = await this.searchQmd(query, options).catch(() => []);
+    return results.length > 0 ? results : this.fallback.search(query, options);
+  }
+
+  private async searchQmd(query: string, options: SearchOptions): Promise<SearchResult[]> {
     const { maxResults, wikiDir } = options;
+    // qmd searches all collections, so ask for extra results and keep those from this wiki
+    const limit = String(Math.max(maxResults * 5, 50));
+    const args = ['search', '--full-path', '--json', '-n', limit, '--', query];
+    const items = JSON.parse(await this.run(args, wikiDir)) as Record<string, unknown>[];
+    const root = realpathSync(wikiDir);
 
-    try {
-      const { stdout } = await execFileAsync('qmd', [
-        'search',
-        query,
-        '--dir',
-        wikiDir,
-        '--limit',
-        String(maxResults),
-        '--json',
-      ]);
+    return items
+      .flatMap((item) => {
+        try {
+          // Throws for pages that were deleted after qmd indexed them
+          const file = realpathSync(resolve(root, String(item.file)));
+          const path = relative(root, file);
+          if (path.startsWith('..') || isAbsolute(path)) return [];
 
-      const parsed = JSON.parse(stdout);
-
-      if (!Array.isArray(parsed)) return [];
-
-      // Map qmd's output shape to our internal SearchResult type.
-      // Falls back to `content` when `snippet` is absent (older qmd versions).
-      return parsed.map((item: Record<string, unknown>) => ({
-        path: String(item.path ?? ''),
-        title: String(item.title ?? ''),
-        snippet: String(item.snippet ?? item.content ?? ''),
-        score: Number(item.score ?? 0),
-      }));
-    } catch {
-      return [];
-    }
+          return {
+            path: path.split(sep).join('/'),
+            title: parsePage(readFileSync(file, 'utf-8')).title ?? String(item.title ?? path),
+            // Drop the line position that qmd puts before the text
+            snippet: String(item.snippet ?? '').replace(/^@@.*@@.*\n+/, ''),
+            score: Number(item.score ?? 0),
+          };
+        } catch {
+          return [];
+        }
+      })
+      .slice(0, maxResults);
   }
 }

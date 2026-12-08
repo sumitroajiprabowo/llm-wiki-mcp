@@ -14,7 +14,7 @@ interface SearchOutput {
 }
 
 /**
- * Runs a text or semantic search across all wiki pages.
+ * Runs a keyword search across all wiki pages.
  * Result paths are relative to the vault root, as the other tools expect.
  */
 export async function handleSearch(
