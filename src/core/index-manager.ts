@@ -15,6 +15,17 @@ const CATEGORY_MAP: Record<string, string> = {
   comparison: 'Comparisons',
 };
 
+/** Returns the index heading for a page type. Custom types get their own heading. */
+function headingFor(pageType: string): string {
+  if (Object.hasOwn(CATEGORY_MAP, pageType)) return CATEGORY_MAP[pageType];
+  return pageType.charAt(0).toUpperCase() + pageType.slice(1);
+}
+
+/** Makes a page type safe to store in a heading and an HTML comment. */
+function cleanType(pageType: string): string {
+  return pageType.replace(/[<>\s]+/g, ' ').trim() || 'other';
+}
+
 /** Internal representation of the full index, used for serialization round-trips. */
 interface StoredIndex {
   entries: IndexEntry[];
@@ -89,12 +100,11 @@ export class IndexManager {
     const content = readFileSync(this.indexPath, 'utf-8');
     const entries: IndexEntry[] = [];
 
-    // Regex set for extracting structured data from each index list item.
-    // Format: - <link> — <summary> <!-- path: <relative-path> -->
-    const pathCommentRegex = /<!--\s*path:\s*([^>]+?)\s*-->/;
-    const summaryRegex = /^- .+? — (.+?)(?:\s*<!--.*-->)?$/;
-    const wikilinkRegex = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/;
-    const mdlinkRegex = /\[([^\]]+)\]\(([^)]+)\)/;
+    // Format: - <link> — <summary> <!-- path: <path> --> <!-- type: <type> -->
+    // The type comment is only written for custom page types.
+    const linkRegex = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]|\[([^\]]+)\]\(([^)]+)\)/;
+    const typeRegex = /\s*<!--\s*type:\s*([^>]+?)\s*-->\s*$/;
+    const pathRegex = /\s*<!--\s*path:\s*([^>]+?)\s*-->\s*$/;
 
     let currentType = '';
     // Invert CATEGORY_MAP so we can go from heading text back to page type
@@ -112,30 +122,23 @@ export class IndexManager {
 
       if (!line.startsWith('- ')) continue;
 
-      const summaryMatch = line.match(summaryRegex);
-      const summary = summaryMatch?.[1]?.trim() ?? '';
+      const link = line.match(linkRegex);
+      if (!link) continue;
 
-      const pathMatch = line.match(pathCommentRegex);
-      const storedPath = pathMatch ? posix.normalize(pathMatch[1]) : '';
+      // Read from the end, so that dashes and comments inside a summary are kept
+      let rest = line.slice(link.index! + link[0].length);
+      const type = rest.match(typeRegex)?.[1];
+      rest = rest.replace(typeRegex, '');
+      const path = rest.match(pathRegex)?.[1].trim();
+      rest = rest.replace(pathRegex, '');
 
-      const wikiMatch = line.match(wikilinkRegex);
-      const mdMatch = line.match(mdlinkRegex);
-
-      if (wikiMatch) {
-        entries.push({
-          title: wikiMatch[1],
-          path: storedPath,
-          pageType: currentType,
-          summary,
-        });
-      } else if (mdMatch) {
-        entries.push({
-          title: mdMatch[1],
-          path: storedPath || mdMatch[2],
-          pageType: currentType,
-          summary,
-        });
-      }
+      const [, wikiTitle, mdTitle, mdPath] = link;
+      entries.push({
+        title: wikiTitle ?? mdTitle,
+        path: path ? posix.normalize(path) : (mdPath ?? ''),
+        pageType: type ?? currentType,
+        summary: rest.split(' — ').slice(1).join(' — ').trim(),
+      });
     }
 
     return { entries };
@@ -146,7 +149,7 @@ export class IndexManager {
     const grouped: Record<string, IndexEntry[]> = {};
 
     for (const entry of stored.entries) {
-      const category = CATEGORY_MAP[entry.pageType] ?? 'Other';
+      const category = headingFor(cleanType(entry.pageType));
       if (!grouped[category]) {
         grouped[category] = [];
       }
@@ -156,7 +159,9 @@ export class IndexManager {
     let content = INDEX_HEADER;
 
     // Deterministic ordering ensures the index file stays stable across rebuilds
-    const orderedCategories = ['Sources', 'Concepts', 'Entities', 'Comparisons', 'Other'];
+    const known = Object.values(CATEGORY_MAP);
+    const custom = Object.keys(grouped).filter((c) => !known.includes(c) && c !== 'Other');
+    const orderedCategories = [...known, ...custom.sort(), 'Other'];
 
     for (const category of orderedCategories) {
       const entries = grouped[category];
@@ -165,7 +170,10 @@ export class IndexManager {
       content += `\n## ${category}\n\n`;
       for (const entry of entries) {
         const link = this.linkResolver.createLink(entry.title, undefined, entry.path);
-        content += `- ${link} — ${entry.summary} <!-- path: ${entry.path} -->\n`;
+        const type = cleanType(entry.pageType);
+        const typeComment =
+          Object.hasOwn(CATEGORY_MAP, type) || type === 'other' ? '' : ` <!-- type: ${type} -->`;
+        content += `- ${link} — ${entry.summary} <!-- path: ${entry.path} -->${typeComment}\n`;
       }
     }
 
