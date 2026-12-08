@@ -4,8 +4,9 @@ import { WikiManager } from '../../src/core/wiki-manager.js';
 import { LinkResolver } from '../../src/core/link-resolver.js';
 import { IndexManager } from '../../src/core/index-manager.js';
 import { LogManager } from '../../src/core/log-manager.js';
+import { loadSchema } from '../../src/config/schema-loader.js';
 import { DEFAULT_SCHEMA } from '../../src/config/types.js';
-import { mkdirSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const TEST_DIR = join(import.meta.dirname, '../fixtures/wiki-test');
@@ -160,5 +161,60 @@ Content.`;
     const result = await manager.createPage('Dup', content, 'concept');
     expect(result.success).toBe(false);
     expect(result.message).toContain('already exists');
+  });
+
+  it('keeps the index in sync when a page is updated', async () => {
+    const manager = createManager();
+    const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
+    await manager.createPage('Old', '---\ntitle: Old\n---\nOld summary.', 'concept');
+    await manager.createPage('Second', 'Second summary.', 'concept');
+
+    await manager.updatePage('./wiki/old.md', '---\ntitle: New\ntype: entity\n---\nNew summary.');
+    await manager.updatePage('wiki/second.md', 'Changed summary.');
+    expect(await index.read()).toEqual([
+      { title: 'Second', path: 'wiki/second.md', pageType: 'concept', summary: 'Changed summary.' },
+      { title: 'New', path: 'wiki/old.md', pageType: 'entity', summary: 'New summary.' },
+    ]);
+  });
+
+  it('adds an unindexed wiki page on update, but not other files', async () => {
+    const manager = createManager();
+    const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
+    writeFileSync(join(TEST_DIR, 'wiki/by-hand.md'), 'Draft.');
+    writeFileSync(join(TEST_DIR, 'notes.md'), 'Draft.');
+    await manager.updatePage('wiki/by-hand.md', 'Text.');
+    await manager.updatePage('notes.md', 'Text.');
+    expect((await index.read()).map((e) => [e.title, e.path])).toEqual([
+      ['by-hand', 'wiki/by-hand.md'],
+    ]);
+  });
+
+  it('removes the index entry when the delete path is not normalized', async () => {
+    const manager = createManager();
+    const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
+    await manager.createPage('Gone', 'Text.');
+    await manager.deletePage('./wiki/gone.md');
+    expect(await index.read()).toEqual([]);
+  });
+
+  it('supports a wiki folder written as ./wiki/ in the schema', async () => {
+    writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), 'paths:\n  wiki: ./wiki/\n');
+    writeFileSync(join(TEST_DIR, 'wiki/old.md'), 'Text.');
+    writeFileSync(
+      join(TEST_DIR, 'index.md'),
+      '# Wiki Index\n\n## Other\n\n- [[Old]] — Text. <!-- path: ./wiki//old.md -->\n',
+    );
+    const schema = loadSchema(TEST_DIR);
+    const linkResolver = new LinkResolver('wikilink', schema.paths.wiki);
+    const index = new IndexManager(TEST_DIR, linkResolver);
+    const log = new LogManager(TEST_DIR);
+    const manager = new WikiManager(TEST_DIR, schema, linkResolver, index, log);
+
+    expect((await manager.createPage('New', 'Text.')).path).toBe('wiki/new.md');
+    await manager.updatePage('wiki/old.md', 'Changed.');
+    expect((await index.read()).map((e) => [e.path, e.summary])).toEqual([
+      ['wiki/old.md', 'Changed.'],
+      ['wiki/new.md', 'Text.'],
+    ]);
   });
 });

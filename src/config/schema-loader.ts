@@ -1,5 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import yaml from 'js-yaml';
 import { DEFAULT_SCHEMA, type WikiSchema } from './types.js';
 
@@ -30,6 +30,9 @@ export function loadSchema(vaultPath: string): WikiSchema {
     throw new Error(`Invalid linkStyle: "${parsed.linkStyle}". Must be "wikilink" or "markdown".`);
   }
 
+  // Page paths are compared as text, so "./wiki/" and "wiki" must look the same
+  const wiki = posix.normalize(parsed.paths?.wiki ?? DEFAULT_SCHEMA.paths.wiki).replace(/\/$/, '');
+
   // Merge each section independently so partial overrides don't wipe defaults
   return {
     name: parsed.name ?? DEFAULT_SCHEMA.name,
@@ -38,6 +41,7 @@ export function loadSchema(vaultPath: string): WikiSchema {
     paths: {
       ...DEFAULT_SCHEMA.paths,
       ...parsed.paths,
+      wiki,
     },
     pageTypes: parsed.pageTypes ?? DEFAULT_SCHEMA.pageTypes,
     tags: {

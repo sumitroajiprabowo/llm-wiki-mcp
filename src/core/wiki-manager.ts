@@ -7,7 +7,7 @@ import {
   mkdirSync,
   realpathSync,
 } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import type { WikiSchema, PageData } from '../config/types.js';
 import type { LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
@@ -137,7 +137,7 @@ export class WikiManager {
     };
   }
 
-  /** Overwrites an existing page's content and logs the update. */
+  /** Overwrites an existing page's content, refreshes its index entry, and logs the update. */
   async updatePage(
     path: string,
     content: string,
@@ -148,8 +148,24 @@ export class WikiManager {
       return { success: false, path, message: `Page not found: ${path}` };
     }
 
-    const title = parseNewPage(content).title ?? path;
+    const parsed = parseNewPage(content);
+    const title = parsed.title ?? path;
     writeFileSync(absPath, content, 'utf-8');
+
+    const indexPath = this.toVaultPath(absPath);
+    if (this.listWikiFiles().includes(indexPath)) {
+      const summary = this.extractSummary(parsed.body);
+      await this.indexManager.updateEntry(
+        indexPath,
+        {
+          summary,
+          // Keep the current title and type when the frontmatter does not set them
+          ...(parsed.title !== undefined && { title: parsed.title }),
+          ...(parsed.data.type != null && { pageType: String(parsed.data.type) }),
+        },
+        { title: basename(indexPath, '.md'), pageType: 'other', summary },
+      );
+    }
 
     const today = new Date().toISOString().slice(0, 10);
 
@@ -179,10 +195,10 @@ export class WikiManager {
     const raw = readFileSync(absPath, 'utf-8');
     const title = parsePage(raw).title ?? path;
 
-    const brokenLinks = this.findBacklinks(title, path);
+    const brokenLinks = this.findBacklinks(title, this.toVaultPath(absPath));
 
     unlinkSync(absPath);
-    await this.indexManager.removeEntry(path);
+    await this.indexManager.removeEntry(this.toVaultPath(absPath));
 
     const today = new Date().toISOString().slice(0, 10);
     await this.logManager.append({
@@ -216,6 +232,11 @@ export class WikiManager {
   /** Returns relative paths for all `.md` files in the wiki directory. */
   listWikiFiles(): string[] {
     return listPages(this.wikiAbsDir).map((f) => `${this.schema.paths.wiki}/${f}`);
+  }
+
+  /** Converts an absolute path to the form used in the index: vault-relative with forward slashes. */
+  private toVaultPath(absPath: string): string {
+    return relative(this.vaultPath, absPath).split(sep).join('/');
   }
 
   /** Returns the path a page gets when only its title is known. */

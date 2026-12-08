@@ -1,6 +1,6 @@
 // src/core/index-manager.ts
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type { IndexEntry } from '../config/types.js';
 import type { LinkResolver } from './link-resolver.js';
 
@@ -41,6 +41,22 @@ export class IndexManager {
   async addEntry(entry: IndexEntry): Promise<void> {
     const stored = this.load();
     stored.entries.push(entry);
+    this.save(stored);
+  }
+
+  /** Replaces the fields given for the entry with this path, or adds it if it is missing. */
+  async updateEntry(
+    path: string,
+    changes: Partial<IndexEntry>,
+    defaults: Omit<IndexEntry, 'path'>,
+  ): Promise<void> {
+    const stored = this.load();
+    const position = stored.entries.findIndex((e) => e.path === path);
+    if (position === -1) {
+      stored.entries.push({ ...defaults, ...changes, path });
+    } else {
+      stored.entries[position] = { ...stored.entries[position], ...changes };
+    }
     this.save(stored);
   }
 
@@ -100,7 +116,7 @@ export class IndexManager {
       const summary = summaryMatch?.[1]?.trim() ?? '';
 
       const pathMatch = line.match(pathCommentRegex);
-      const storedPath = pathMatch?.[1] ?? '';
+      const storedPath = pathMatch ? posix.normalize(pathMatch[1]) : '';
 
       const wikiMatch = line.match(wikilinkRegex);
       const mdMatch = line.match(mdlinkRegex);
