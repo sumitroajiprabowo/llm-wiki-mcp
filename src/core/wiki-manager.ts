@@ -7,7 +7,7 @@ import {
   mkdirSync,
   realpathSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import type { WikiSchema, PageData } from '../config/types.js';
 import type { LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
@@ -197,7 +197,7 @@ export class WikiManager {
     const raw = readFileSync(absPath, 'utf-8');
     const title = parsePage(raw).title ?? path;
 
-    const brokenLinks = this.findBacklinks(title, this.toVaultPath(absPath));
+    const brokenLinks = this.findBacklinks(this.toVaultPath(absPath));
 
     unlinkSync(absPath);
     await this.indexManager.removeEntry(this.toVaultPath(absPath));
@@ -213,22 +213,23 @@ export class WikiManager {
     return { success: true, message: `Deleted: ${path}`, brokenLinks };
   }
 
-  /** Scans all wiki files to find pages that link to the given page (backlinks). */
-  private findBacklinks(title: string, path: string): string[] {
-    const target = [new Set([path]), new Map([[title, path]])] as const;
-    const backlinks: string[] = [];
-    const files = this.listWikiFiles();
+  /** Scans all wiki files to find other pages that link to the given page (backlinks). */
+  private findBacklinks(path: string): string[] {
+    const pages = this.listWikiFiles().map((file) => {
+      const content = readFileSync(join(this.vaultPath, file), 'utf-8');
+      return { path: posix.normalize(file), title: parsePage(content).title, content };
+    });
+    const files = new Set(pages.map((page) => page.path));
+    const names = this.linkResolver.namePages(pages);
 
-    for (const file of files) {
-      const absPath = join(this.vaultPath, file);
-      const content = readFileSync(absPath, 'utf-8');
-      const links = this.linkResolver.parseLinks(content);
-      if (links.some((l) => this.linkResolver.resolveLink(l, file, ...target))) {
-        backlinks.push(file);
-      }
-    }
-
-    return backlinks;
+    return pages
+      .filter((page) => page.path !== path)
+      .filter(({ path: from, content }) =>
+        this.linkResolver
+          .parseLinks(content)
+          .some((link) => this.linkResolver.resolveLink(link, from, files, names) === path),
+      )
+      .map((page) => page.path);
   }
 
   /** Returns relative paths for all `.md` files in the wiki directory. */
