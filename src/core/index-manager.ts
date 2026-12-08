@@ -102,6 +102,9 @@ export class IndexManager {
 
     // Format: - <link> — <summary> <!-- path: <path> --> <!-- type: <type> -->
     // The type comment is only written for custom page types.
+    const entryRegex =
+      /^- (?:\[\[((?:\[[^\]]*\]|[^[\]|])+)(?:\|[^\]]+)?\]\]|\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\))/;
+    // Used for lines that were written by hand
     const linkRegex = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]|\[([^\]]+)\]\(([^)]+)\)/;
     const typeRegex = /\s*<!--\s*type:\s*([^>]+?)\s*-->\s*$/;
     const pathRegex = /\s*<!--\s*path:\s*([^>]+?)\s*-->\s*$/;
@@ -122,7 +125,7 @@ export class IndexManager {
 
       if (!line.startsWith('- ')) continue;
 
-      const link = line.match(linkRegex);
+      const link = line.match(entryRegex) ?? line.match(linkRegex);
       if (!link) continue;
 
       // Read from the end, so that dashes and comments inside a summary are kept
@@ -134,7 +137,7 @@ export class IndexManager {
 
       const [, wikiTitle, mdTitle, mdPath] = link;
       entries.push({
-        title: wikiTitle ?? mdTitle,
+        title: wikiTitle ?? mdTitle.replace(/\\([[\]\\])/g, '$1'),
         path: path ? posix.normalize(path) : (mdPath ?? ''),
         pageType: type ?? currentType,
         summary: rest.split(' — ').slice(1).join(' — ').trim(),
@@ -169,7 +172,9 @@ export class IndexManager {
 
       content += `\n## ${category}\n\n`;
       for (const entry of entries) {
-        const link = this.linkResolver.createLink(entry.title, undefined, entry.path);
+        // An entry is one line, so a title must not contain line breaks
+        const title = entry.title.replace(/\s*[\r\n]+\s*/g, ' ');
+        const link = this.linkResolver.createLink(title, undefined, entry.path);
         const type = cleanType(entry.pageType);
         const typeComment =
           Object.hasOwn(CATEGORY_MAP, type) || type === 'other' ? '' : ` <!-- type: ${type} -->`;
