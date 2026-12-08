@@ -1,5 +1,16 @@
 import matter from 'gray-matter';
 
+/**
+ * gray-matter picks a parser from the text after the opening `---`, and its JavaScript
+ * parser runs the frontmatter as code. Pages are untrusted, so only YAML is allowed.
+ */
+const yamlOnly = {
+  parse: (): never => {
+    throw new Error('only YAML is supported');
+  },
+};
+const OPTIONS = { engines: { javascript: yamlOnly, json: yamlOnly } };
+
 /** A page split into frontmatter and body. */
 export interface ParsedPage {
   data: Record<string, unknown>;
@@ -14,7 +25,7 @@ export interface ParsedPage {
 export function parsePage(raw: string): ParsedPage {
   try {
     // Passing options turns off gray-matter's cache, which hides an error on the second read
-    const { data, content } = matter(raw, {});
+    const { data, content } = matter(raw, OPTIONS);
     return { data, title: data.title == null ? undefined : String(data.title), body: content };
   } catch (err) {
     return { data: {}, body: raw, error: (err as Error).message };
