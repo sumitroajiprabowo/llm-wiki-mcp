@@ -10,6 +10,11 @@ const MDLINK_REGEX = /\[([^\]]+)\]\(([^)]+)\)/g;
 const ATTACHMENT_REGEX =
   /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf|mp3|wav|m4a|ogg|flac|mp4|webm|mov|mkv|canvas|base)$/i;
 
+/** Makes page names comparable, ignoring case and how accents are encoded. */
+function normalizeName(name: string): string {
+  return name.normalize('NFC').trim().toLowerCase();
+}
+
 /** Returns the page a Markdown link points to, or undefined for web links, images, and headings. */
 function parsePagePath(url: string): string | undefined {
   if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
@@ -91,17 +96,37 @@ export class LinkResolver {
   }
 
   /**
+   * Maps every name a wikilink can use to the path of its page. Like Obsidian, links can use
+   * the file name or path in any case. Titles come first when a name fits several pages.
+   */
+  namePages(pages: { path: string; title?: string }[]): Map<string, string> {
+    const names = new Map<string, string>();
+    const add = (name: string, path: string) => {
+      if (!names.has(name)) names.set(name, path);
+    };
+
+    for (const { path, title } of pages) if (title !== undefined) add(title, path);
+    for (const { path, title } of pages) if (title !== undefined) add(normalizeName(title), path);
+    for (const { path } of pages) {
+      // For wiki/topics/page.md: wiki/topics/page, topics/page, and page
+      const parts = normalizeName(path.replace(/\.md$/, '')).split('/');
+      parts.forEach((_, i) => add(parts.slice(i).join('/'), path));
+    }
+    return names;
+  }
+
+  /**
    * Finds the page a link points to.
    *
    * @param from - Path of the page that contains the link
    * @param files - Paths of all pages
-   * @param titles - Maps page titles to paths
+   * @param names - Names of all pages, from `namePages`
    */
   resolveLink(
     link: ParsedLink,
     from: string,
     files: Set<string>,
-    titles: Map<string, string>,
+    names: Map<string, string>,
   ): string | undefined {
     if (link.path !== undefined) {
       // Links may be relative to the vault root or to the page itself
@@ -111,7 +136,11 @@ export class LinkResolver {
     }
 
     // Try the full target first, because a title can contain "#"
-    return titles.get(link.target) ?? titles.get(this.describeTarget(link));
+    const targets = [link.target, this.describeTarget(link)];
+    const name = targets
+      .flatMap((t) => [t, normalizeName(t), normalizeName(t).replace(/\.md$/, '')])
+      .find((t) => names.has(t));
+    return name === undefined ? undefined : names.get(name);
   }
 
   /** Returns a link's target without its heading, for reports. */
