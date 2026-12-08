@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.3.0
+
+### Features
+
+- Add an optional `path` to `wiki_create_page`, for example `wiki/topics/page.md` (#13)
+- Include pages in subfolders in search, lint, ingest, backlinks, and lookup by title
+- Publish to the MCP Registry
+
+### Changes
+
+- `wiki_create_page` rejects a title that another page already uses
+
+### Fixes
+
+- Remove the unused `glob` dependency, which had known vulnerabilities
+
+### Docs
+
+- Correct the Claude Code setup instructions
+
 ## 0.2.2
 
 Includes the changes tagged as 0.2.1, which was never published to npm.

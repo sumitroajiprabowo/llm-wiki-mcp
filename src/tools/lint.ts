@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import matter from 'gray-matter';
 import type { WikiSchema } from '../config/types.js';
 import type { LinkResolver } from '../core/link-resolver.js';
+import { listPages } from '../utils/list-pages.js';
 
 /** Parameters for the lint operation. "recent" scope is reserved for future incremental checks. */
 interface LintInput {
@@ -47,9 +48,7 @@ export async function handleLint(
     };
   }
 
-  const files = readdirSync(wikiDir)
-    .filter((f) => f.endsWith('.md'))
-    .map((f) => `${schema.paths.wiki}/${f}`);
+  const files = listPages(wikiDir).map((f) => `${schema.paths.wiki}/${f}`);
 
   // First pass: build lookup maps and record all inbound link targets
   const titleToPath = new Map<string, string>();

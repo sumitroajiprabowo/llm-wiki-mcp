@@ -1,7 +1,8 @@
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WikiSchema } from '../config/types.js';
 import { safePath } from '../utils/safe-path.js';
+import { listPages } from '../utils/list-pages.js';
 
 /** Parameters for ingesting a raw source document. */
 interface IngestInput {
@@ -42,13 +43,7 @@ export async function handleIngest(
 
   // Collect existing wiki pages so the LLM can avoid creating duplicates
   const wikiDir = join(vaultPath, schema.paths.wiki);
-  let existingPages: string[] = [];
-
-  if (existsSync(wikiDir)) {
-    existingPages = readdirSync(wikiDir)
-      .filter((f) => f.endsWith('.md'))
-      .map((f) => `${schema.paths.wiki}/${f}`);
-  }
+  const existingPages = listPages(wikiDir).map((f) => `${schema.paths.wiki}/${f}`);
 
   return {
     content,
