@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -27,6 +28,12 @@ Examples:
   llm-wiki-mcp --vault ~/my-wiki --transport http --port 3000
 
 Documentation: https://github.com/sumitroajiprabowo/llm-wiki-mcp`;
+
+/** Sends a JSON-RPC error that is not tied to a request ID. */
+function sendError(res: ServerResponse, status: number, code: number, message: string): void {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ jsonrpc: '2.0', error: { code, message }, id: null }));
+}
 
 /**
  * CLI entry point. Parses arguments and either runs a sub-command (init)
@@ -97,7 +104,7 @@ async function main() {
     // Map of active session IDs to their transports for request routing
     const transports: Record<string, InstanceType<typeof NodeStreamableHTTPServerTransport>> = {};
 
-    const httpServer = createHttpServer(async (req, res) => {
+    const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // All MCP traffic is routed through the /mcp endpoint
       if (req.url !== '/mcp') {
         res.writeHead(404);
@@ -110,7 +117,13 @@ async function main() {
         for await (const chunk of req) {
           chunks.push(chunk as Buffer);
         }
-        const body = JSON.parse(Buffer.concat(chunks).toString());
+        let body: unknown;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString());
+        } catch {
+          sendError(res, 400, -32700, 'Parse error: invalid JSON');
+          return;
+        }
 
         const sessionId = req.headers['mcp-session-id'] as string | undefined;
 
@@ -142,16 +155,9 @@ async function main() {
           return;
         }
 
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            error: { code: -32000, message: 'Invalid session' },
-            id: null,
-          }),
-        );
-      } else if (req.method === 'GET') {
-        // GET is used for SSE streaming on an existing session
+        sendError(res, 400, -32000, 'Invalid session');
+      } else if (req.method === 'GET' || req.method === 'DELETE') {
+        // GET opens an SSE stream on an existing session, DELETE closes the session
         const sessionId = req.headers['mcp-session-id'] as string;
         if (sessionId && transports[sessionId]) {
           await transports[sessionId].handleRequest(req, res);
@@ -163,6 +169,15 @@ async function main() {
         res.writeHead(405);
         res.end('Method not allowed');
       }
+    };
+
+    // An error in one request must not stop the server for other clients
+    const httpServer = createHttpServer((req, res) => {
+      handleRequest(req, res).catch((err) => {
+        console.error('Request failed:', err);
+        if (res.headersSent) res.destroy();
+        else sendError(res, 500, -32603, 'Internal error');
+      });
     });
 
     // Bind to localhost only — external access requires a reverse proxy
