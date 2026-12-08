@@ -7,7 +7,7 @@ import {
   mkdirSync,
   realpathSync,
 } from 'node:fs';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { WikiSchema, PageData } from '../config/types.js';
 import type { LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
@@ -147,6 +147,7 @@ export class WikiManager {
     if (!existsSync(absPath)) {
       return { success: false, path, message: `Page not found: ${path}` };
     }
+    this.assertWikiPage(absPath);
 
     const parsed = parseNewPage(content);
     const title = parsed.title ?? path;
@@ -191,6 +192,7 @@ export class WikiManager {
     if (!existsSync(absPath)) {
       return { success: false, message: `Page not found: ${path}`, brokenLinks: [] };
     }
+    this.assertWikiPage(absPath);
 
     const raw = readFileSync(absPath, 'utf-8');
     const title = parsePage(raw).title ?? path;
@@ -232,6 +234,19 @@ export class WikiManager {
   /** Returns relative paths for all `.md` files in the wiki directory. */
   listWikiFiles(): string[] {
     return listPages(this.wikiAbsDir).map((f) => `${this.schema.paths.wiki}/${f}`);
+  }
+
+  /** Throws unless an existing file is a page in the wiki folder, so sources and settings stay safe. */
+  private assertWikiPage(absPath: string): void {
+    const segments = relative(this.wikiAbsDir, absPath).split(sep);
+    const isPage = absPath.endsWith('.md') && !segments.some((s) => s.startsWith('.'));
+    // A symlinked folder could lead outside the wiki
+    const folder =
+      isPage && relative(realpathSync(this.wikiAbsDir), realpathSync(dirname(absPath)));
+
+    if (folder === false || folder.split(sep)[0] === '..' || isAbsolute(folder)) {
+      throw new Error(`Only .md pages in the ${this.schema.paths.wiki} folder can be changed`);
+    }
   }
 
   /** Converts an absolute path to the form used in the index: vault-relative with forward slashes. */
