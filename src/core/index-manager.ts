@@ -1,6 +1,6 @@
 // src/core/index-manager.ts
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type { IndexEntry } from '../config/types.js';
 import type { LinkResolver } from './link-resolver.js';
 
@@ -116,7 +116,7 @@ export class IndexManager {
       const summary = summaryMatch?.[1]?.trim() ?? '';
 
       const pathMatch = line.match(pathCommentRegex);
-      const storedPath = pathMatch?.[1] ?? '';
+      const storedPath = pathMatch ? posix.normalize(pathMatch[1]) : '';
 
       const wikiMatch = line.match(wikilinkRegex);
       const mdMatch = line.match(mdlinkRegex);

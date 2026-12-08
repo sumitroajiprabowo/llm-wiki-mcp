@@ -4,6 +4,7 @@ import { WikiManager } from '../../src/core/wiki-manager.js';
 import { LinkResolver } from '../../src/core/link-resolver.js';
 import { IndexManager } from '../../src/core/index-manager.js';
 import { LogManager } from '../../src/core/log-manager.js';
+import { loadSchema } from '../../src/config/schema-loader.js';
 import { DEFAULT_SCHEMA } from '../../src/config/types.js';
 import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -194,5 +195,26 @@ Content.`;
     await manager.createPage('Gone', 'Text.');
     await manager.deletePage('./wiki/gone.md');
     expect(await index.read()).toEqual([]);
+  });
+
+  it('supports a wiki folder written as ./wiki/ in the schema', async () => {
+    writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), 'paths:\n  wiki: ./wiki/\n');
+    writeFileSync(join(TEST_DIR, 'wiki/old.md'), 'Text.');
+    writeFileSync(
+      join(TEST_DIR, 'index.md'),
+      '# Wiki Index\n\n## Other\n\n- [[Old]] — Text. <!-- path: ./wiki//old.md -->\n',
+    );
+    const schema = loadSchema(TEST_DIR);
+    const linkResolver = new LinkResolver('wikilink', schema.paths.wiki);
+    const index = new IndexManager(TEST_DIR, linkResolver);
+    const log = new LogManager(TEST_DIR);
+    const manager = new WikiManager(TEST_DIR, schema, linkResolver, index, log);
+
+    expect((await manager.createPage('New', 'Text.')).path).toBe('wiki/new.md');
+    await manager.updatePage('wiki/old.md', 'Changed.');
+    expect((await index.read()).map((e) => [e.path, e.summary])).toEqual([
+      ['wiki/old.md', 'Changed.'],
+      ['wiki/new.md', 'Text.'],
+    ]);
   });
 });
