@@ -78,3 +78,31 @@ describe('slugify', () => {
     expect(resolver.slugify('  Hello   World  ')).toBe('hello-world');
   });
 });
+
+describe('links in code', () => {
+  const targets = (content: string) =>
+    new LinkResolver('wikilink', 'wiki').parseLinks(content).map((l) => l.target);
+
+  it.each([
+    '```bash\nif [[ -f x ]]; then\n```\n[[Real]]',
+    '~~~~\n[[No]]\n~~~\n[[No]]\n~~~~\r\n[[Real]]',
+    '- ```sh\n  [[ -f x ]]\n  ```\n[[Real]]',
+    '> ```\n> [[No]]\n> ```\n[[Real]]',
+    'Use `[[ -f x ]]` or ``a ` [[No]]``. [[Real]]',
+    '[[Real]]\n```\n[[No]] in an unclosed block',
+  ])('are ignored in %j', (content) => {
+    expect(targets(content)).toEqual(['Real']);
+  });
+
+  it('keeps links near backticks that are not code', () => {
+    expect(targets('A stray ` here.\n\n[[One]]\n\nAnd ` there.\n\n[[The `this` keyword]]')).toEqual(
+      ['One', 'The `this` keyword'],
+    );
+    expect(targets('```inline``` [[One]]')).toEqual(['One']);
+  });
+
+  it('are ignored in markdown mode', () => {
+    const links = new LinkResolver('markdown', 'wiki').parseLinks('`[a](b.md)` [c](d.md)');
+    expect(links.map((l) => l.path)).toEqual(['d.md']);
+  });
+});
