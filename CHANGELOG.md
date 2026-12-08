@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.2
+
+### Fixes
+
+- Resolve wikilinks by file name, by path, and in any case, as Obsidian does
+- Stop lint from reporting links in code, such as `[[ -f file ]]`
+- Keep page titles with brackets or `|` in `index.md`
+- Keep search and lint working when the wiki has a broken symlink, such as an Emacs lock file. Hidden files are skipped
+- Start with an empty `.wiki-schema.yaml`
+
 ## 0.4.1
 
 Security release. Please update.
