@@ -148,7 +148,7 @@ export class IndexManager {
 
       content += `\n## ${category}\n\n`;
       for (const entry of entries) {
-        const link = this.linkResolver.createLink(entry.title);
+        const link = this.linkResolver.createLink(entry.title, undefined, entry.path);
         content += `- ${link} — ${entry.summary} <!-- path: ${entry.path} -->\n`;
       }
     }

@@ -85,5 +85,5 @@ npx vitest run tests/core/wiki-manager.test.ts
 
 - Do not modify files under `raw/` — these are source documents ingested by the LLM, not managed by code.
 - Do not add npm dependencies without a clear reason; the dependency list is intentionally small.
-- Do not break Obsidian compatibility: keep `wiki/` as a flat directory of `.md` files with YAML frontmatter, and preserve wikilink syntax when `linkStyle` is `"wikilink"`.
+- Do not break Obsidian compatibility: keep `wiki/` as a directory of `.md` files with YAML frontmatter (subfolders are allowed; list pages with `listPages`), and preserve wikilink syntax when `linkStyle` is `"wikilink"`.
 - Do not put business logic in `src/tools/` — keep handlers thin and push logic into core modules.
