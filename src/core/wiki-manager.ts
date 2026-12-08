@@ -181,7 +181,7 @@ export class WikiManager {
     const parsed = matter(raw);
     const title = (parsed.data.title as string) ?? path;
 
-    const brokenLinks = this.findBacklinks(title);
+    const brokenLinks = this.findBacklinks(title, path);
 
     unlinkSync(absPath);
     await this.indexManager.removeEntry(path);
@@ -197,8 +197,9 @@ export class WikiManager {
     return { success: true, message: `Deleted: ${path}`, brokenLinks };
   }
 
-  /** Scans all wiki files to find pages that link to the given title (backlinks). */
-  private findBacklinks(title: string): string[] {
+  /** Scans all wiki files to find pages that link to the given page (backlinks). */
+  private findBacklinks(title: string, path: string): string[] {
+    const target = [new Set([path]), new Map([[title, path]])] as const;
     const backlinks: string[] = [];
     const files = this.listWikiFiles();
 
@@ -206,7 +207,7 @@ export class WikiManager {
       const absPath = join(this.vaultPath, file);
       const content = readFileSync(absPath, 'utf-8');
       const links = this.linkResolver.parseLinks(content);
-      if (links.some((l) => l.target === title)) {
+      if (links.some((l) => this.linkResolver.resolveLink(l, file, ...target))) {
         backlinks.push(file);
       }
     }

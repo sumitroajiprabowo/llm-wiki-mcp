@@ -1,10 +1,29 @@
 // src/core/link-resolver.ts
+import { posix } from 'node:path';
 import type { ParsedLink } from '../config/types.js';
 
 /** Matches `[[Target]]` or `[[Target|Display]]` wikilinks. */
 const WIKILINK_REGEX = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 /** Matches standard `[text](url)` Markdown links. */
 const MDLINK_REGEX = /\[([^\]]+)\]\(([^)]+)\)/g;
+/** Matches files that Obsidian embeds or links to, but that are not wiki pages. */
+const ATTACHMENT_REGEX =
+  /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf|mp3|wav|m4a|ogg|flac|mp4|webm|mov|mkv|canvas|base)$/i;
+
+/** Returns the page a Markdown link points to, or undefined for web links, images, and headings. */
+function parsePagePath(url: string): string | undefined {
+  if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
+
+  // Drop an optional title and heading: `page.md#part "Title"`
+  const path = url.replace(/\s+"[^"]*"$/, '').replace(/#.*$/, '');
+  if (!path.endsWith('.md')) return undefined;
+
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
 
 /**
  * Creates and parses inter-page links in either wikilink (`[[…]]`) or
@@ -48,6 +67,35 @@ export class LinkResolver {
     return `[${text}](${path})`;
   }
 
+  /**
+   * Finds the page a link points to.
+   *
+   * @param from - Path of the page that contains the link
+   * @param files - Paths of all pages
+   * @param titles - Maps page titles to paths
+   */
+  resolveLink(
+    link: ParsedLink,
+    from: string,
+    files: Set<string>,
+    titles: Map<string, string>,
+  ): string | undefined {
+    if (link.path !== undefined) {
+      // Links may be relative to the vault root or to the page itself
+      return [link.path.replace(/^\//, ''), posix.join(posix.dirname(from), link.path)]
+        .map((path) => posix.normalize(path))
+        .find((path) => files.has(path));
+    }
+
+    // Try the full target first, because a title can contain "#"
+    return titles.get(link.target) ?? titles.get(this.describeTarget(link));
+  }
+
+  /** Returns a link's target without its heading, for reports. */
+  describeTarget(link: ParsedLink): string {
+    return link.path ?? link.target.replace(/#.*$/, '').trim();
+  }
+
   /** Extracts all inter-page links from the given Markdown content. */
   parseLinks(content: string): ParsedLink[] {
     const links: ParsedLink[] = [];
@@ -56,22 +104,19 @@ export class LinkResolver {
       let match: RegExpExecArray | null;
       const regex = new RegExp(WIKILINK_REGEX.source, 'g');
       while ((match = regex.exec(content)) !== null) {
-        links.push({
-          raw: match[0],
-          target: match[1],
-          displayText: match[2] ?? undefined,
-        });
+        // Inside tables, the alias separator is escaped: [[Page\|alias]]
+        const target = match[1].replace(/\\$/, '');
+        if (target.startsWith('#') || ATTACHMENT_REGEX.test(target)) continue;
+        links.push({ raw: match[0], target, displayText: match[2] ?? undefined });
       }
     } else {
       let match: RegExpExecArray | null;
       // Fresh regex instance to avoid stale `lastIndex` from the module-level constant
       const regex = new RegExp(MDLINK_REGEX.source, 'g');
       while ((match = regex.exec(content)) !== null) {
-        links.push({
-          raw: match[0],
-          target: match[1],
-          displayText: undefined,
-        });
+        const path = parsePagePath(match[2]);
+        if (path === undefined) continue;
+        links.push({ raw: match[0], target: match[1], path, displayText: undefined });
       }
     }
 
