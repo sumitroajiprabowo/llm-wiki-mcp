@@ -71,7 +71,7 @@ export function registerTools(server: McpServer, services: Services): void {
     {
       title: 'Create Wiki Page',
       description:
-        'Create a new wiki page with title, content (including frontmatter), and optional page type',
+        'Create a new wiki page with title, content (including frontmatter), and optional page type and path',
       inputSchema: z.object({
         title: z.string().describe('Page title'),
         content: z.string().describe('Full markdown content including YAML frontmatter'),
@@ -79,10 +79,16 @@ export function registerTools(server: McpServer, services: Services): void {
           .string()
           .optional()
           .describe('Page type: source, concept, entity, or comparison'),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            `Where to create the page, relative to the vault root, e.g. ${schema.paths.wiki}/topics/page.md. Defaults to a file named after the title`,
+          ),
       }),
     },
-    async ({ title, content, pageType }) => {
-      const result = await handleCreatePage({ title, content, pageType }, wikiManager);
+    async ({ title, content, pageType, path }) => {
+      const result = await handleCreatePage({ title, content, pageType, path }, wikiManager);
       return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
     },
   );

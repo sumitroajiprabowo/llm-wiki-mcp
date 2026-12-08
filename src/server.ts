@@ -6,6 +6,7 @@ import { IndexManager } from './core/index-manager.js';
 import { WikiManager } from './core/wiki-manager.js';
 import { detectSearchProvider } from './search/detect.js';
 import { registerTools } from './tools/index.js';
+import { VERSION } from './version.js';
 
 /** Configuration required to spin up an MCP server instance. */
 export interface ServerConfig {
@@ -35,7 +36,7 @@ export async function createServer(config: ServerConfig): Promise<McpServer> {
 
   const server = new McpServer({
     name: 'llm-wiki-mcp',
-    version: '0.1.0',
+    version: VERSION,
   });
 
   // Expose all wiki tools (create, read, update, delete, search, etc.)

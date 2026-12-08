@@ -1,0 +1,109 @@
+// Packs the built package, installs it without the lockfile (as npx users do),
+// and checks that the CLI works over stdio and HTTP. Run `npm run build` first.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+const dir = mkdtempSync(join(tmpdir(), 'llm-wiki-mcp-'));
+const vault = join(dir, 'vault');
+const cli = join(dir, 'node_modules/llm-wiki-mcp/dist/cli.js');
+const children = [];
+
+const initialize = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'test-install', version: '1.0.0' },
+  },
+};
+
+function start(...args) {
+  const child = spawn(process.execPath, [cli, '--vault', vault, ...args], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  child.stderr.pipe(process.stderr);
+  children.push(child);
+  return child;
+}
+
+async function testStdio() {
+  const child = start();
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
+  const receive = async () => {
+    const { value, done } = await lines.next();
+    assert(!done, 'server exited before replying');
+    return JSON.parse(value);
+  };
+
+  send(initialize);
+  assert.equal((await receive()).result.serverInfo.version, version);
+  send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  const { tools } = (await receive()).result;
+  assert(tools.some((tool) => tool.name === 'wiki_create_page'));
+}
+
+async function testHttp() {
+  const probe = createServer();
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+
+  const child = start('--transport', 'http', '--port', String(port));
+  await new Promise((resolve, reject) => {
+    child.stderr.on('data', (data) => String(data).includes('running (http)') && resolve());
+    child.once('exit', () => reject(new Error('HTTP server exited early')));
+  });
+  const post = (message, headers = {}) =>
+    fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...headers,
+      },
+      body: JSON.stringify(message),
+    });
+
+  const response = await post(initialize);
+  assert.equal(response.status, 200);
+  assert((await response.text()).includes(`"version":"${version}"`));
+  const session = { 'mcp-session-id': response.headers.get('mcp-session-id') };
+  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session);
+  const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session);
+  assert((await list.text()).includes('wiki_create_page'));
+}
+
+const timeout = setTimeout(() => {
+  console.error('Timed out after 2 minutes');
+  children.forEach((child) => child.kill());
+  process.exit(1);
+}, 120_000);
+
+try {
+  execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', dir], { stdio: 'inherit' });
+  writeFileSync(join(dir, 'package.json'), '{"private":true}');
+  execFileSync('npm', ['install', '--no-audit', '--no-fund', `./llm-wiki-mcp-${version}.tgz`], {
+    cwd: dir,
+    stdio: 'inherit',
+  });
+  const run = (...args) => execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+  assert.equal(run('--version').trim(), version);
+  run('init', vault);
+  await testStdio();
+  await testHttp();
+  console.log(`Fresh install of llm-wiki-mcp ${version} works over stdio and HTTP`);
+} finally {
+  clearTimeout(timeout);
+  children.forEach((child) => child.kill());
+  rmSync(dir, { recursive: true, force: true });
+}
