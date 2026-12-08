@@ -37,7 +37,7 @@ src/
 
 **search/** — `SearchProvider` interface with two implementations selected at startup by `detect.ts`:
 - `SimpleProvider` — pure-JS full-text grep over the wiki directory (always available, fallback)
-- `QmdProvider` — optional semantic search backend; used when `qmd` binary is available on PATH
+- `QmdProvider` — optional ranked keyword search; used when `qmd` is on PATH, with `SimpleProvider` as fallback
 
 **tools/** — one file per MCP tool (`create-page.ts`, `read-page.ts`, etc.). Each exports a single `handleXxx` function that accepts plain input and a core module instance. `tools/index.ts` holds `registerTools`, which wires every handler to the MCP server with a Zod input schema.
 

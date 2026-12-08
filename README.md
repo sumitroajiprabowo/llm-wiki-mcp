@@ -119,7 +119,7 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_read_page` | Read a wiki page by title or path |
 | `wiki_update_page` | Update an existing wiki page |
 | `wiki_delete_page` | Delete a wiki page and report broken links |
-| `wiki_search` | Search across wiki pages (text or semantic) |
+| `wiki_search` | Search across wiki pages by keyword |
 | `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter |
 
 ## Programmatic API
@@ -148,7 +148,7 @@ This serves an MCP-compliant endpoint at `http://127.0.0.1:3000/mcp`.
 
 llm-wiki-mcp supports two search backends:
 
-- **qmd** (optional) -- if `qmd` is installed and available on PATH, llm-wiki-mcp uses it for semantic/hybrid search.
+- **qmd** (optional) -- if [qmd](https://github.com/tobi/qmd) is on PATH, llm-wiki-mcp uses it for ranked keyword search. Add your wiki once with `qmd collection add /path/to/vault/wiki --name my-wiki`, and run `qmd update` to index new pages. If qmd finds nothing in this wiki, simple search is used.
 - **Simple** (default fallback) -- case-insensitive substring search across page content. No external dependencies.
 
 ## Configuration
