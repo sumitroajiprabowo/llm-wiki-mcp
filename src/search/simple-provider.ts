@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import matter from 'gray-matter';
 import type { SearchResult, SearchOptions } from '../config/types.js';
 import type { SearchProvider } from './search-provider.js';
 import { listPages } from '../utils/list-pages.js';
+import { parsePage } from '../utils/parse-page.js';
 
 /**
  * Zero-dependency fallback search provider.
@@ -40,9 +40,9 @@ export class SimpleProvider implements SearchProvider {
     for (const file of files) {
       const absPath = join(wikiDir, file);
       const raw = readFileSync(absPath, 'utf-8');
-      const parsed = matter(raw);
-      const title = (parsed.data.title as string) ?? basename(file, '.md');
-      const body = parsed.content.toLowerCase();
+      const parsed = parsePage(raw);
+      const title = parsed.title ?? basename(file, '.md');
+      const body = parsed.body.toLowerCase();
       const titleLower = title.toLowerCase();
 
       let score = 0;
@@ -63,7 +63,7 @@ export class SimpleProvider implements SearchProvider {
           const start = Math.max(0, idx - 50);
           const end = Math.min(body.length, idx + term.length + 100);
           // Slice from the original (non-lowered) content to preserve casing
-          matchedSnippet = parsed.content.slice(start, end).trim();
+          matchedSnippet = parsed.body.slice(start, end).trim();
         }
       }
 
