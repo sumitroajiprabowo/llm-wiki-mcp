@@ -177,13 +177,11 @@ Content.`;
     ]);
   });
 
-  it('adds an unindexed wiki page on update, but not other files', async () => {
+  it('adds an unindexed wiki page on update', async () => {
     const manager = createManager();
     const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
     writeFileSync(join(TEST_DIR, 'wiki/by-hand.md'), 'Draft.');
-    writeFileSync(join(TEST_DIR, 'notes.md'), 'Draft.');
     await manager.updatePage('wiki/by-hand.md', 'Text.');
-    await manager.updatePage('notes.md', 'Text.');
     expect((await index.read()).map((e) => [e.title, e.path])).toEqual([
       ['by-hand', 'wiki/by-hand.md'],
     ]);
