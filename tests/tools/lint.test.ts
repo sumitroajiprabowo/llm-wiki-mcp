@@ -88,4 +88,29 @@ describe('wiki_lint handler', () => {
     expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'wiki/gone.md' }]);
     expect(result.orphan_pages).toEqual(['wiki/a.md']);
   });
+
+  it('resolves wikilinks by file name, path, and in any case', async () => {
+    mkdirSync(join(WIKI_DIR, 'topics'));
+    const links = [
+      '[[machine-learning]]',
+      '[[neural NETS]]',
+      '[[topics/graphs#Part]]',
+      '[[Wiki/topics/Trees.md]]',
+      '[[Gone]]',
+    ];
+    const pages = {
+      'a.md': `---\ntitle: A\n---\n${links.join(' ')}`,
+      'machine-learning.md': '---\ntitle: Machine Learning\n---\n',
+      'nn.md': '---\ntitle: Neural Nets\n---\n',
+      'topics/graphs.md': '---\ntitle: Graph Theory\n---\n',
+      'topics/trees.md': '---\ntitle: Tree Structures\n---\n',
+    };
+    for (const [file, content] of Object.entries(pages)) {
+      writeFileSync(join(WIKI_DIR, file), content);
+    }
+    const linkResolver = new LinkResolver('wikilink', 'wiki');
+    const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'Gone' }]);
+    expect(result.orphan_pages).toEqual(['wiki/a.md']);
+  });
 });

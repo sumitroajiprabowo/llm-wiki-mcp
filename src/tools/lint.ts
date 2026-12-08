@@ -60,7 +60,7 @@ export async function handleLint(
 
   // First pass: build lookup maps
   const fileSet = new Set(files);
-  const titleToPath = new Map<string, string>();
+  const pages: { path: string; title?: string }[] = [];
   const linkedPages = new Set<string>();
   const brokenLinks: BrokenLink[] = [];
   const pagesWithoutFrontmatter: string[] = [];
@@ -71,9 +71,7 @@ export async function handleLint(
     const raw = readFileSync(absPath, 'utf-8');
     const parsed = parsePage(raw);
 
-    // Fall back to the filename (without extension) when frontmatter has no title
-    const title = parsed.title ?? file.replace(/.*\//, '').replace('.md', '');
-    titleToPath.set(title, file);
+    pages.push({ path: file, title: parsed.title });
 
     if (parsed.error) {
       invalidFrontmatter.push({ path: file, error: parsed.error });
@@ -83,6 +81,7 @@ export async function handleLint(
   }
 
   // Second pass: follow every link, recording linked pages and broken links
+  const names = linkResolver.namePages(pages);
   const missingPagesSet = new Set<string>();
 
   for (const file of files) {
@@ -91,7 +90,7 @@ export async function handleLint(
     const links = linkResolver.parseLinks(raw);
 
     for (const link of links) {
-      const page = linkResolver.resolveLink(link, file, fileSet, titleToPath);
+      const page = linkResolver.resolveLink(link, file, fileSet, names);
       if (page) {
         linkedPages.add(page);
       } else {
@@ -112,7 +111,7 @@ export async function handleLint(
     const indexContent = readFileSync(indexPath, 'utf-8');
     const indexLinks = linkResolver.parseLinks(indexContent);
     for (const link of indexLinks) {
-      if (!linkResolver.resolveLink(link, 'index.md', fileSet, titleToPath)) {
+      if (!linkResolver.resolveLink(link, 'index.md', fileSet, names)) {
         staleIndexEntries.push(link.target);
       }
     }

@@ -215,4 +215,16 @@ Content.`;
       ['wiki/new.md', 'Text.'],
     ]);
   });
+
+  it('reports links by file name on delete, but not links to another page', async () => {
+    const manager = createManager();
+    await manager.createPage('Intro', '---\ntitle: Intro\n---\n[[Intro]]');
+    await manager.createPage('Graph Theory', '[[Graph Theory]]', undefined, 'wiki/topics/intro.md');
+    await manager.createPage('Other', '[[intro]]');
+    await manager.createPage('By path', '[[topics/intro]]');
+    expect((await manager.deletePage('wiki/topics/intro.md')).brokenLinks).toEqual([
+      'wiki/by-path.md',
+    ]);
+    expect((await manager.deletePage('wiki/intro.md')).brokenLinks).toEqual(['wiki/other.md']);
+  });
 });
