@@ -19,9 +19,10 @@ import { listPages } from '../utils/list-pages.js';
 /** Characters that break index entries or are not allowed in Windows file names. */
 const INVALID_PATH_CHARS = /[<>:"|?*\\]|\p{Cc}/u;
 
-/** Compares titles, ignoring case and surrounding whitespace. */
+/** Compares titles, ignoring case, surrounding whitespace, and how accents are encoded. */
 function isSameTitle(a: string | undefined, b: string): boolean {
-  return a?.trim().toLowerCase() === b.trim().toLowerCase();
+  const normalize = (title: string) => title.normalize('NFC').trim().toLowerCase();
+  return a !== undefined && normalize(a) === normalize(b);
 }
 
 /**
@@ -55,6 +56,10 @@ export class WikiManager {
     pageType?: string,
     path?: string,
   ): Promise<{ success: boolean; path: string; message: string }> {
+    if (path === undefined && !this.linkResolver.slugify(title)) {
+      throw new Error('Title has no letters or numbers to name the file after. Provide a path');
+    }
+
     const relativePath =
       path === undefined ? this.defaultPath(title) : this.resolveNewPagePath(path);
     const absPath = join(this.vaultPath, relativePath);
