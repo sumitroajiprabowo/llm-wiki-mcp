@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import matter from 'gray-matter';
 import type { SearchResult, SearchOptions } from '../config/types.js';
 import type { SearchProvider } from './search-provider.js';
+import { listPages } from '../utils/list-pages.js';
 
 /**
  * Zero-dependency fallback search provider.
@@ -33,14 +34,14 @@ export class SimpleProvider implements SearchProvider {
 
     if (terms.length === 0) return [];
 
-    const files = readdirSync(wikiDir).filter((f) => f.endsWith('.md'));
+    const files = listPages(wikiDir);
     const scored: SearchResult[] = [];
 
     for (const file of files) {
       const absPath = join(wikiDir, file);
       const raw = readFileSync(absPath, 'utf-8');
       const parsed = matter(raw);
-      const title = (parsed.data.title as string) ?? file.replace('.md', '');
+      const title = (parsed.data.title as string) ?? basename(file, '.md');
       const body = parsed.content.toLowerCase();
       const titleLower = title.toLowerCase();
 

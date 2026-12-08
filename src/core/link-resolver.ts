@@ -28,8 +28,11 @@ export class LinkResolver {
       .replace(/^-|-$/g, '');
   }
 
-  /** Generates a link string pointing to the given page title, using the configured link style. */
-  createLink(targetTitle: string, displayText?: string): string {
+  /**
+   * Generates a link string pointing to the given page title, using the configured link style.
+   * Markdown links use `targetPath` when given, otherwise the default path for the title.
+   */
+  createLink(targetTitle: string, displayText?: string, targetPath?: string): string {
     if (this.linkStyle === 'wikilink') {
       if (displayText) {
         return `[[${targetTitle}|${displayText}]]`;
@@ -37,8 +40,9 @@ export class LinkResolver {
       return `[[${targetTitle}]]`;
     }
 
-    const slug = this.slugify(targetTitle);
-    const path = `${this.wikiDir}/${slug}.md`;
+    const path = encodeURI(targetPath || `${this.wikiDir}/${this.slugify(targetTitle)}.md`)
+      .replaceAll('(', '%28')
+      .replaceAll(')', '%29');
     const text = displayText ?? targetTitle;
     return `[${text}](${path})`;
   }

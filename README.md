@@ -82,7 +82,7 @@ Add the following to your MCP config file:
 
 | Client | Config file |
 |--------|------------|
-| Claude Code | `~/.claude.json` or `.claude/settings.json` |
+| Claude Code | `.mcp.json` in your project, or `~/.claude.json` |
 | Claude Desktop | `claude_desktop_config.json` |
 
 ```json
@@ -90,10 +90,16 @@ Add the following to your MCP config file:
   "mcpServers": {
     "llm-wiki-mcp": {
       "command": "npx",
-      "args": ["llm-wiki-mcp", "--vault", "/absolute/path/to/your/vault"]
+      "args": ["-y", "llm-wiki-mcp", "--vault", "/absolute/path/to/your/vault"]
     }
   }
 }
+```
+
+In Claude Code, you can run this instead:
+
+```bash
+claude mcp add llm-wiki-mcp -- npx -y llm-wiki-mcp --vault /absolute/path/to/your/vault
 ```
 
 Restart your client after adding the config. Once connected, you can use natural language:
@@ -109,7 +115,7 @@ Restart your client after adding the config. Once connected, you can use natural
 |------|-------------|
 | `wiki_init` | Create a new wiki vault with folder structure and default config |
 | `wiki_ingest` | Read a raw source document and return its content with context |
-| `wiki_create_page` | Create a new wiki page with frontmatter and typed content |
+| `wiki_create_page` | Create a new wiki page with frontmatter and typed content, optionally at a `path` such as `wiki/topics/page.md` |
 | `wiki_read_page` | Read a wiki page by title or path |
 | `wiki_update_page` | Update an existing wiki page |
 | `wiki_delete_page` | Delete a wiki page and report broken links |
@@ -183,7 +189,7 @@ my-wiki/
   log.md               # append-only operation log
   raw/                 # source documents (articles, PDFs, notes)
     assets/            # images and attachments
-  wiki/                # generated wiki pages
+  wiki/                # generated wiki pages, subfolders allowed
 ```
 
 ## Development
@@ -205,7 +211,7 @@ npm version major   # breaking changes (0.1.0 → 1.0.0)
 git push origin main --tags
 ```
 
-Pushing a `v*` tag triggers CI to run tests, build, publish to npm, and create a GitHub Release automatically.
+Pushing a `v*` tag triggers CI to run tests, build, publish to npm, create a GitHub Release, and update the MCP Registry automatically.
 
 **Setup:** Add `publish.yml` in this repo as a [trusted publisher](https://docs.npmjs.com/trusted-publishers) in the npm package settings. No npm token is needed.
 

@@ -1,6 +1,7 @@
 {
   "name": "llm-wiki-mcp",
-  "version": "0.2.2",
+  "version": "0.3.0",
+  "mcpName": "io.github.sumitroajiprabowo/llm-wiki-mcp",
   "description": "MCP server for building and maintaining LLM-powered knowledge wikis",
   "type": "module",
   "main": "dist/server.js",
@@ -60,7 +61,6 @@
     "@cfworker/json-schema": "^4.1.1",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.4.0",
-    "glob": "^13.0.6",
     "gray-matter": "^4.0.3",
     "js-yaml": "^4.1.1",
     "zod": "^4.3.6"
