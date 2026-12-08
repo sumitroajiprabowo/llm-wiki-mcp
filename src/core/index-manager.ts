@@ -44,6 +44,22 @@ export class IndexManager {
     this.save(stored);
   }
 
+  /** Replaces the fields given for the entry with this path, or adds it if it is missing. */
+  async updateEntry(
+    path: string,
+    changes: Partial<IndexEntry>,
+    defaults: Omit<IndexEntry, 'path'>,
+  ): Promise<void> {
+    const stored = this.load();
+    const position = stored.entries.findIndex((e) => e.path === path);
+    if (position === -1) {
+      stored.entries.push({ ...defaults, ...changes, path });
+    } else {
+      stored.entries[position] = { ...stored.entries[position], ...changes };
+    }
+    this.save(stored);
+  }
+
   /** Removes the entry whose path matches and persists the updated index. */
   async removeEntry(path: string): Promise<void> {
     const stored = this.load();

@@ -5,7 +5,7 @@ import { LinkResolver } from '../../src/core/link-resolver.js';
 import { IndexManager } from '../../src/core/index-manager.js';
 import { LogManager } from '../../src/core/log-manager.js';
 import { DEFAULT_SCHEMA } from '../../src/config/types.js';
-import { mkdirSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const TEST_DIR = join(import.meta.dirname, '../fixtures/wiki-test');
@@ -160,5 +160,39 @@ Content.`;
     const result = await manager.createPage('Dup', content, 'concept');
     expect(result.success).toBe(false);
     expect(result.message).toContain('already exists');
+  });
+
+  it('keeps the index in sync when a page is updated', async () => {
+    const manager = createManager();
+    const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
+    await manager.createPage('Old', '---\ntitle: Old\n---\nOld summary.', 'concept');
+    await manager.createPage('Second', 'Second summary.', 'concept');
+
+    await manager.updatePage('./wiki/old.md', '---\ntitle: New\ntype: entity\n---\nNew summary.');
+    await manager.updatePage('wiki/second.md', 'Changed summary.');
+    expect(await index.read()).toEqual([
+      { title: 'Second', path: 'wiki/second.md', pageType: 'concept', summary: 'Changed summary.' },
+      { title: 'New', path: 'wiki/old.md', pageType: 'entity', summary: 'New summary.' },
+    ]);
+  });
+
+  it('adds an unindexed wiki page on update, but not other files', async () => {
+    const manager = createManager();
+    const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
+    writeFileSync(join(TEST_DIR, 'wiki/by-hand.md'), 'Draft.');
+    writeFileSync(join(TEST_DIR, 'notes.md'), 'Draft.');
+    await manager.updatePage('wiki/by-hand.md', 'Text.');
+    await manager.updatePage('notes.md', 'Text.');
+    expect((await index.read()).map((e) => [e.title, e.path])).toEqual([
+      ['by-hand', 'wiki/by-hand.md'],
+    ]);
+  });
+
+  it('removes the index entry when the delete path is not normalized', async () => {
+    const manager = createManager();
+    const index = new IndexManager(TEST_DIR, new LinkResolver('wikilink', 'wiki'));
+    await manager.createPage('Gone', 'Text.');
+    await manager.deletePage('./wiki/gone.md');
+    expect(await index.read()).toEqual([]);
   });
 });
