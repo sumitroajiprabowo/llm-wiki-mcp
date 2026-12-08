@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.1
+
+Security release. Please update.
+
+### Security
+
+- Accept only YAML frontmatter. Other languages are rejected when a page is saved, and listed by `wiki_lint`
+- Check the `Host` and `Origin` of HTTP requests. Only localhost is accepted by default. Behind a reverse proxy, add `--allowed-host <hostname>`
+- `wiki_update_page` and `wiki_delete_page` change only `.md` pages in the wiki folder
+
 ## 0.4.0
 
 ### Changes
