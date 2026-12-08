@@ -8,13 +8,13 @@ import {
   realpathSync,
 } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import matter from 'gray-matter';
 import type { WikiSchema, PageData } from '../config/types.js';
 import type { LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
 import type { LogManager } from './log-manager.js';
 import { safePath } from '../utils/safe-path.js';
 import { listPages } from '../utils/list-pages.js';
+import { parseNewPage, parsePage } from '../utils/parse-page.js';
 
 /** Characters that break index entries or are not allowed in Windows file names. */
 const INVALID_PATH_CHARS = /[<>:"|?*\\]|\p{Cc}/u;
@@ -82,12 +82,13 @@ export class WikiManager {
       };
     }
 
+    const parsed = parseNewPage(content);
+
     mkdirSync(dirname(absPath), { recursive: true });
     // "wx" never overwrites a file or writes through a symlink
     writeFileSync(absPath, content, { encoding: 'utf-8', flag: 'wx' });
 
-    const parsed = matter(content);
-    const summary = this.extractSummary(parsed.content);
+    const summary = this.extractSummary(parsed.body);
 
     // Prefer the explicit pageType argument, fall back to frontmatter `type`, then 'other'
     await this.indexManager.addEntry({
@@ -128,11 +129,10 @@ export class WikiManager {
     }
 
     const raw = readFileSync(absPath, 'utf-8');
-    const parsed = matter(raw);
 
     return {
       content: raw,
-      frontmatter: parsed.data as Record<string, unknown>,
+      frontmatter: parsePage(raw).data,
       path: relativePath,
     };
   }
@@ -148,10 +148,9 @@ export class WikiManager {
       return { success: false, path, message: `Page not found: ${path}` };
     }
 
+    const title = parseNewPage(content).title ?? path;
     writeFileSync(absPath, content, 'utf-8');
 
-    const parsed = matter(content);
-    const title = (parsed.data.title as string) ?? path;
     const today = new Date().toISOString().slice(0, 10);
 
     await this.logManager.append({
@@ -178,8 +177,7 @@ export class WikiManager {
     }
 
     const raw = readFileSync(absPath, 'utf-8');
-    const parsed = matter(raw);
-    const title = (parsed.data.title as string) ?? path;
+    const title = parsePage(raw).title ?? path;
 
     const brokenLinks = this.findBacklinks(title, path);
 
@@ -278,8 +276,7 @@ export class WikiManager {
   /** Reads a page's frontmatter title, or undefined if it is missing or unreadable. */
   private readTitle(path: string): string | undefined {
     try {
-      const { title } = matter(readFileSync(join(this.vaultPath, path), 'utf-8')).data;
-      return title == null ? undefined : String(title);
+      return parsePage(readFileSync(join(this.vaultPath, path), 'utf-8')).title;
     } catch {
       return undefined;
     }

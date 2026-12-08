@@ -1,9 +1,9 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import matter from 'gray-matter';
 import type { WikiSchema } from '../config/types.js';
 import type { LinkResolver } from '../core/link-resolver.js';
 import { listPages } from '../utils/list-pages.js';
+import { parsePage } from '../utils/parse-page.js';
 
 /** Parameters for the lint operation. "recent" scope is reserved for future incremental checks. */
 interface LintInput {
@@ -16,12 +16,19 @@ interface BrokenLink {
   to: string;
 }
 
+/** A page whose frontmatter is not valid YAML. */
+interface InvalidPage {
+  path: string;
+  error: string;
+}
+
 /** Comprehensive health-check results for the wiki vault. */
 interface LintOutput {
   orphan_pages: string[];
   broken_links: BrokenLink[];
   missing_pages: string[];
   pages_without_frontmatter: string[];
+  invalid_frontmatter: InvalidPage[];
   stale_index_entries: string[];
 }
 
@@ -44,6 +51,7 @@ export async function handleLint(
       broken_links: [],
       missing_pages: [],
       pages_without_frontmatter: [],
+      invalid_frontmatter: [],
       stale_index_entries: [],
     };
   }
@@ -56,17 +64,20 @@ export async function handleLint(
   const linkedPages = new Set<string>();
   const brokenLinks: BrokenLink[] = [];
   const pagesWithoutFrontmatter: string[] = [];
+  const invalidFrontmatter: InvalidPage[] = [];
 
   for (const file of files) {
     const absPath = join(vaultPath, file);
     const raw = readFileSync(absPath, 'utf-8');
-    const parsed = matter(raw);
+    const parsed = parsePage(raw);
 
     // Fall back to the filename (without extension) when frontmatter has no title
-    const title = (parsed.data.title as string) ?? file.replace(/.*\//, '').replace('.md', '');
+    const title = parsed.title ?? file.replace(/.*\//, '').replace('.md', '');
     titleToPath.set(title, file);
 
-    if (Object.keys(parsed.data).length === 0) {
+    if (parsed.error) {
+      invalidFrontmatter.push({ path: file, error: parsed.error });
+    } else if (Object.keys(parsed.data).length === 0) {
       pagesWithoutFrontmatter.push(file);
     }
   }
@@ -112,6 +123,7 @@ export async function handleLint(
     broken_links: brokenLinks,
     missing_pages: Array.from(missingPagesSet),
     pages_without_frontmatter: pagesWithoutFrontmatter,
+    invalid_frontmatter: invalidFrontmatter,
     stale_index_entries: staleIndexEntries,
   };
 }
