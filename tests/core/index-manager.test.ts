@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { IndexManager } from '../../src/core/index-manager.js';
 import { LinkResolver } from '../../src/core/link-resolver.js';
-import { mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const TEST_DIR = join(import.meta.dirname, '../fixtures/index-test');
@@ -89,5 +89,57 @@ describe('IndexManager', () => {
     expect(entries).toHaveLength(2);
     expect(entries[0].title).toBe('Page A');
     expect(entries[1].title).toBe('Page B');
+  });
+
+  it('keeps custom page types in their own section', async () => {
+    const manager = new IndexManager(TEST_DIR, linkResolver);
+    const entries = [
+      { title: 'Use SQLite', path: 'wiki/use-sqlite.md', pageType: 'decision', summary: 'Why.' },
+      { title: 'Misc', path: 'wiki/misc.md', pageType: 'other', summary: '' },
+    ];
+    for (const entry of entries) await manager.addEntry(entry);
+
+    const content = readFileSync(join(TEST_DIR, 'index.md'), 'utf-8');
+    expect(content.match(/^## .+$/gm)).toEqual(['## Decision', '## Other']);
+    expect(await manager.read()).toEqual(entries);
+  });
+
+  it.each(['wikilink', 'markdown'] as const)(
+    'does not change dashes and # when the %s index is saved again',
+    async (linkStyle) => {
+      const manager = new IndexManager(TEST_DIR, new LinkResolver(linkStyle, 'wiki'));
+      const entry = {
+        title: 'Paris — Notes',
+        path: 'wiki/paris#1.md',
+        pageType: 'concept',
+        summary: 'City — capital <!-- path: x -->',
+      };
+      await manager.addEntry(entry);
+      await manager.rebuild(await manager.read());
+      await manager.rebuild(await manager.read());
+      expect(await manager.read()).toEqual([entry]);
+      if (linkStyle === 'markdown') {
+        expect(readFileSync(join(TEST_DIR, 'index.md'), 'utf-8')).toContain('(wiki/paris%231.md)');
+      }
+    },
+  );
+
+  it('keeps entries with unusual titles or hand-written text', async () => {
+    const manager = new IndexManager(TEST_DIR, linkResolver);
+    writeFileSync(
+      join(TEST_DIR, 'index.md'),
+      '# Wiki Index\n\n## Concepts\n\n- [[Arrays [1]]] — A. <!-- path: wiki/arrays-1.md -->\n- See [[By hand]] for more\n',
+    );
+    await manager.addEntry({
+      title: 'Odd type',
+      path: 'wiki/odd.md',
+      pageType: 'constructor',
+      summary: '',
+    });
+    expect((await manager.read()).map((e) => [e.path, e.pageType, e.summary])).toEqual([
+      ['wiki/arrays-1.md', 'concept', 'A.'],
+      ['', 'concept', ''],
+      ['wiki/odd.md', 'constructor', ''],
+    ]);
   });
 });

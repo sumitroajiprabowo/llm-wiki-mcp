@@ -61,6 +61,7 @@ export class LinkResolver {
     }
 
     const path = encodeURI(targetPath || `${this.wikiDir}/${this.slugify(targetTitle)}.md`)
+      .replaceAll('#', '%23')
       .replaceAll('(', '%28')
       .replaceAll(')', '%29');
     const text = displayText ?? targetTitle;
