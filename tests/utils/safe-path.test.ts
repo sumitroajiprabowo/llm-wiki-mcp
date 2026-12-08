@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { resolve } from 'node:path';
 import { safePath } from '../../src/utils/safe-path.js';
 
 describe('safePath', () => {
@@ -6,17 +7,17 @@ describe('safePath', () => {
 
   it('allows a valid relative path within the vault', () => {
     const result = safePath(vault, 'wiki/page.md');
-    expect(result).toBe('/tmp/vault/wiki/page.md');
+    expect(result).toBe(resolve('/tmp/vault/wiki/page.md'));
   });
 
   it('allows a nested path within the vault', () => {
     const result = safePath(vault, 'wiki/sub/deep/page.md');
-    expect(result).toBe('/tmp/vault/wiki/sub/deep/page.md');
+    expect(result).toBe(resolve('/tmp/vault/wiki/sub/deep/page.md'));
   });
 
   it('allows a path that resolves back into the vault', () => {
     const result = safePath(vault, 'wiki/../wiki/page.md');
-    expect(result).toBe('/tmp/vault/wiki/page.md');
+    expect(result).toBe(resolve('/tmp/vault/wiki/page.md'));
   });
 
   it('rejects a path that escapes the vault with ../', () => {
@@ -36,7 +37,7 @@ describe('safePath', () => {
   it('rejects a path that resolves to the vault root itself', () => {
     // vault root alone is allowed (resolved === root)
     const result = safePath(vault, '.');
-    expect(result).toBe('/tmp/vault');
+    expect(result).toBe(resolve('/tmp/vault'));
   });
 
   it('rejects a path that is a prefix match but not a child', () => {
