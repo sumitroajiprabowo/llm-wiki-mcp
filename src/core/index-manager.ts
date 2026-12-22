@@ -30,7 +30,7 @@ function headingFor(pageType: string): string {
 }
 
 /** Makes a page type safe to store in a heading and an HTML comment. */
-function cleanType(pageType: string): string {
+export function cleanType(pageType: string): string {
   return pageType.replace(/[<>\s]+/g, ' ').trim() || 'other';
 }
 
@@ -43,6 +43,8 @@ interface ParsedLine {
   line: number;
   entry: IndexEntry;
   generated: boolean;
+  /** The link starts the item, so the line is about that page and does not only mention it. */
+  leads: boolean;
 }
 
 /** Line numbers inside closed code fences. An unclosed fence hides nothing. */
@@ -205,13 +207,28 @@ export class IndexManager {
     const { lines } = this.readLines();
     const block = findBlock(lines);
     const list = block ? lines.slice(block.start + 1, block.end) : lines;
-    return this.parse(list).map((parsed) => parsed.entry);
+    // Without markers, the user's own list items are mixed with the entries
+    return this.parse(list)
+      .filter(({ leads, entry }) => block || leads || this.pageExists(entry.path))
+      .map((parsed) => parsed.entry);
+  }
+
+  private pageExists(path: string): boolean {
+    return path !== '' && existsSync(join(this.vaultPath, path));
+  }
+
+  /** Returns the entries that a write replaces: those in the block, or generated lines. */
+  async managed(): Promise<IndexEntry[]> {
+    return this.load().entries;
   }
 
   /** Replaces the entire index with the given entries (used during full rebuilds). */
   async rebuild(entries: IndexEntry[]): Promise<void> {
     return withVaultLock(this.vaultPath, async () => {
-      return this.save({ ...this.load(), entries });
+      const stored = this.load();
+      // A rebuild replaces many lines at once, so keep a copy even if markers exist
+      if (stored.marked) this.backUp();
+      return this.save({ ...stored, entries });
     });
   }
 
@@ -282,7 +299,8 @@ export class IndexManager {
 
       if (!/^[-*+] /.test(line)) continue;
 
-      const link = line.match(entryRegex) ?? line.match(linkRegex);
+      const listed = line.match(entryRegex);
+      const link = listed ?? line.match(linkRegex);
       if (!link) continue;
 
       // Read from the end, so that dashes and comments inside a summary are kept
@@ -309,7 +327,8 @@ export class IndexManager {
         pageType: type ?? currentType,
         summary: rest.split(' — ').slice(1).join(' — ').trim(),
       };
-      entries.push({ line: number, entry, generated });
+      const leads = listed !== null || /^[-*+] [*_~\s]*$/.test(line.slice(0, link.index));
+      entries.push({ line: number, entry, generated, leads });
     }
 
     return entries;

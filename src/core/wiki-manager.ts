@@ -1,6 +1,13 @@
 // src/core/wiki-manager.ts
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync, unlinkSync, mkdirSync, realpathSync } from 'node:fs';
+import {
+  readFileSync,
+  existsSync,
+  unlinkSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+} from 'node:fs';
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import { atomicWrite } from '../utils/atomic-write.js';
 import { withVaultLock } from '../utils/vault-lock.js';
@@ -9,11 +16,19 @@ import type {
   IndexEntry,
   WikiSchema,
   PageData,
+  PageVersion,
+  RebuildResult,
   WriteResult,
 } from '../config/types.js';
-import { normalizeName, type LinkResolver } from './link-resolver.js';
-import type { IndexManager } from './index-manager.js';
+import {
+  isExternalUrl,
+  normalizeName,
+  singleLineTitle,
+  type LinkResolver,
+} from './link-resolver.js';
+import { cleanType, type IndexManager } from './index-manager.js';
 import type { LogManager } from './log-manager.js';
+import { HistoryManager } from './history-manager.js';
 import { isInsideWiki, safePath } from '../utils/safe-path.js';
 import { isVaultFile, listPages } from '../utils/list-pages.js';
 import { parseNewPage, parsePage } from '../utils/parse-page.js';
@@ -70,6 +85,7 @@ async function record(
 export class WikiManager {
   /** Absolute path to the directory that holds all wiki page files. */
   private wikiAbsDir: string;
+  private history: HistoryManager;
 
   constructor(
     private vaultPath: string,
@@ -79,6 +95,7 @@ export class WikiManager {
     private logManager: LogManager,
   ) {
     this.wikiAbsDir = join(vaultPath, schema.paths.wiki);
+    this.history = new HistoryManager(vaultPath);
   }
 
   /**
@@ -137,12 +154,14 @@ export class WikiManager {
         throw err;
       }
 
+      // An existing folder can be spelled differently from what was asked for
+      const indexPath = this.toVaultPath(this.onDisk(absPath));
       const summary = this.extractSummary(parsed.body);
 
       // Prefer the explicit pageType argument, fall back to frontmatter `type`, then 'other'
       const entry = {
         title,
-        path: relativePath,
+        path: indexPath,
         pageType: pageType ?? String(parsed.data.type ?? 'other'),
         summary,
       };
@@ -153,14 +172,14 @@ export class WikiManager {
             date: localDate(),
             operation: 'create',
             title,
-            details: `Created: ${relativePath}`,
+            details: `Created: ${indexPath}`,
           }),
       );
 
       return {
         success: true,
-        path: relativePath,
-        message: `Created: ${relativePath}`,
+        path: indexPath,
+        message: `Created: ${indexPath}`,
         hash: sha256(content),
         ...recorded,
       };
@@ -204,12 +223,13 @@ export class WikiManager {
    */
   async updatePage(path: string, content: string, expectedHash?: string): Promise<WriteResult> {
     return withVaultLock(this.vaultPath, async () => {
-      const absPath = safePath(this.vaultPath, path);
+      let absPath = safePath(this.vaultPath, path);
 
       if (!existsSync(absPath)) {
         return { success: false, path, message: `Page not found: ${path}` };
       }
       this.assertWikiPage(absPath);
+      absPath = this.onDisk(absPath);
       const conflict = findConflict(absPath, path, expectedHash);
       if (conflict) return { success: false, path, message: conflict };
 
@@ -227,7 +247,11 @@ export class WikiManager {
       }
 
       this.assertWikiPage(absPath);
+      if (!readFileSync(absPath).equals(Buffer.from(content))) {
+        await this.saveVersion(indexPath, absPath, 'update');
+      }
       await atomicWrite(absPath, content);
+      this.history.prune(indexPath);
       const updateIndex = async () => {
         if (!this.listWikiFiles().includes(indexPath)) return;
         const summary = this.extractSummary(parsed.body);
@@ -236,7 +260,7 @@ export class WikiManager {
           {
             summary,
             // Keep the current title and type when the frontmatter does not set them
-            ...(parsed.title !== undefined && { title: parsed.title }),
+            ...(parsed.title?.trim() && { title: parsed.title }),
             ...(parsed.data.type != null && { pageType: String(parsed.data.type) }),
           },
           { title: basename(indexPath, '.md'), pageType: 'other', summary },
@@ -268,12 +292,13 @@ export class WikiManager {
    */
   async deletePage(path: string, expectedHash?: string): Promise<DeleteResult> {
     return withVaultLock(this.vaultPath, async () => {
-      const absPath = safePath(this.vaultPath, path);
+      let absPath = safePath(this.vaultPath, path);
 
       if (!existsSync(absPath)) {
         return { success: false, message: `Page not found: ${path}`, brokenLinks: [] };
       }
       this.assertWikiPage(absPath);
+      absPath = this.onDisk(absPath);
       const conflict = findConflict(absPath, path, expectedHash);
       if (conflict) return { success: false, message: conflict, brokenLinks: [] };
       const entries = await this.indexManager.read();
@@ -284,7 +309,9 @@ export class WikiManager {
 
       const brokenLinks = this.findBacklinks(indexPath, entries);
 
+      await this.saveVersion(indexPath, absPath, 'delete');
       unlinkSync(absPath);
+      this.history.prune(indexPath);
       const recorded = await record(
         () => this.indexManager.removeEntry(indexPath),
         () =>
@@ -297,6 +324,199 @@ export class WikiManager {
       );
 
       return { success: true, message: `Deleted: ${path}`, brokenLinks, ...recorded };
+    });
+  }
+
+  /** Lists the saved versions of a page, newest first. Works for deleted pages too. */
+  async pageHistory(path: string): Promise<PageVersion[]> {
+    return this.history.list(this.toVaultPath(safePath(this.vaultPath, path)));
+  }
+
+  /**
+   * Writes a saved version back, together with its index entry. The current content
+   * is saved first, so a restore can be undone.
+   */
+  async restorePage(path: string, version: number, expectedHash?: string): Promise<WriteResult> {
+    return withVaultLock(this.vaultPath, async () => {
+      let absPath = safePath(this.vaultPath, path);
+      const exists = existsSync(absPath);
+      if (exists) {
+        this.assertWikiPage(absPath);
+        absPath = this.onDisk(absPath);
+      }
+
+      const saved = this.history.get(this.toVaultPath(absPath), version);
+      if (!saved) throw new Error(`No version ${version} of ${path}`);
+      if (!exists) {
+        // Where the page was, even when it is asked for by another spelling
+        absPath = join(this.vaultPath, this.resolveNewPagePath(saved.path, true));
+      }
+      const indexPath = this.toVaultPath(absPath);
+      if (expectedHash !== undefined) {
+        if (!exists) return { success: false, path, message: `Page not found: ${path}` };
+        const conflict = findConflict(absPath, path, expectedHash);
+        if (conflict) return { success: false, path, message: conflict };
+      }
+
+      const content = saved.content.toString('utf-8');
+      const parsed = parsePage(content);
+      const entry = saved.entry
+        ? { ...saved.entry, path: indexPath }
+        : this.describePage(indexPath, content);
+      for (const name of new Set([entry.title, parsed.title])) {
+        if (!name) continue;
+        const sameTitle = await this.findByTitle(name, exists ? absPath : undefined);
+        if (sameTitle) {
+          return {
+            success: false,
+            path,
+            message: `A page titled "${name}" already exists: ${sameTitle}`,
+          };
+        }
+      }
+
+      if (exists) {
+        const current = await this.indexEntry(indexPath);
+        const changes =
+          !readFileSync(absPath).equals(saved.content) ||
+          JSON.stringify(current) !== JSON.stringify(saved.entry);
+        if (changes) await this.saveVersion(indexPath, absPath, 'restore');
+      }
+      mkdirSync(dirname(absPath), { recursive: true });
+      await atomicWrite(absPath, saved.content, { exclusive: !exists });
+      this.history.prune(indexPath);
+
+      const recorded = await record(
+        () => this.indexManager.addEntry(entry),
+        () =>
+          this.logManager.append({
+            date: localDate(),
+            operation: 'restore',
+            title: entry.title,
+            details: `Restored: ${indexPath} (version ${version})`,
+          }),
+      );
+
+      return {
+        success: true,
+        path: indexPath,
+        message: `Restored: ${indexPath} to version ${version}`,
+        hash: sha256(saved.content),
+        ...recorded,
+      };
+    });
+  }
+
+  /** Deletes saved versions of one page, or of all pages when no path is given. */
+  async purgeHistory(path?: string): Promise<{ success: boolean; message: string }> {
+    return withVaultLock(this.vaultPath, async () => {
+      const indexPath =
+        path === undefined ? undefined : this.toVaultPath(safePath(this.vaultPath, path));
+      this.history.purge(indexPath);
+      return { success: true, message: `Purged history: ${indexPath ?? 'all pages'}` };
+    });
+  }
+
+  /**
+   * Compares the index with the page files. With `apply`, rewrites the index:
+   * frontmatter wins, other details are kept from the current entry, and entries
+   * for pages that no longer exist are removed. Links to other places are kept.
+   */
+  async rebuildIndex(apply = false): Promise<RebuildResult> {
+    return withVaultLock(this.vaultPath, async () => {
+      const files = new Set(this.listWikiFiles());
+      const managed = await this.indexManager.managed();
+      const all = await this.indexManager.read();
+      const names = this.linkResolver.namePages([
+        ...[...files].map((path) => ({ path, title: this.readTitle(path) })),
+        ...all.filter((e) => files.has(e.path)),
+      ]);
+      // The page of an entry, which may be written with a leading slash or with no path
+      const locate = ({ title, path }: IndexEntry) => {
+        if (isExternalUrl(path)) return path;
+        if (path) return path.replace(/^\//, '');
+        const link = { raw: title, target: title };
+        return this.linkResolver.resolveLink(link, 'index.md', files, names) ?? '';
+      };
+      // The entry that a write manages wins over other lines about the same page
+      const known = new Map<string, IndexEntry>();
+      for (const entry of [...managed, ...all]) {
+        const path = locate(entry);
+        if (!known.has(path)) known.set(path, entry);
+      }
+      const describe = (path: string) =>
+        this.describePage(path, readFileSync(join(this.vaultPath, path), 'utf-8'), known.get(path));
+
+      const result: RebuildResult = {
+        applied: apply,
+        added: [],
+        updated: [],
+        removed: [],
+        unchanged: 0,
+      };
+      const entries: IndexEntry[] = [];
+      const listed = new Set<string>();
+      for (const old of managed) {
+        const path = locate(old);
+        if (files.has(path)) {
+          if (listed.has(path)) {
+            result.updated.push(path); // a second entry for the same page is dropped
+            continue;
+          }
+          const entry = describe(path);
+          if (JSON.stringify(entry) !== JSON.stringify(old)) result.updated.push(path);
+          else result.unchanged++;
+          entries.push(entry);
+          listed.add(path);
+        } else if (
+          path.endsWith('.md') &&
+          !isExternalUrl(path) &&
+          !existsSync(join(this.vaultPath, path))
+        ) {
+          result.removed.push(path);
+        } else {
+          entries.push(old);
+          result.unchanged++;
+        }
+      }
+      for (const path of files) {
+        if (listed.has(path)) continue;
+        entries.push(describe(path));
+        result.added.push(path);
+      }
+
+      if (apply) await this.indexManager.rebuild(entries);
+      return result;
+    });
+  }
+
+  /** Builds an index entry for a page, falling back to what the old entry said. */
+  private describePage(path: string, content: string, old?: IndexEntry): IndexEntry {
+    const parsed = parsePage(content);
+    const title = parsed.title?.trim() ? parsed.title : (old?.title ?? basename(path, '.md'));
+    const type = String(parsed.data.type ?? '').trim();
+    // Written the way the index reads it back, so that a second rebuild changes nothing
+    return {
+      title: singleLineTitle(title).trim(),
+      path,
+      pageType: cleanType(type || old?.pageType || 'other'),
+      summary: old?.summary || this.extractSummary(parsed.body),
+    };
+  }
+
+  private async indexEntry(path: string): Promise<IndexEntry | undefined> {
+    // A damaged index must not stop a change; the version is then saved without an entry
+    const entries = await this.indexManager.read().catch(() => []);
+    return entries.find((e) => e.path === path);
+  }
+
+  /** Keeps a copy of a page, with its index entry, before it is changed or deleted. */
+  private async saveVersion(path: string, absPath: string, operation: string): Promise<void> {
+    await this.history.save({
+      path,
+      operation,
+      content: readFileSync(absPath),
+      entry: await this.indexEntry(path),
     });
   }
 
@@ -350,13 +570,31 @@ export class WikiManager {
     return relative(this.vaultPath, absPath).split(sep).join('/');
   }
 
+  /**
+   * The spelling a page has in the wiki: through its real folder and with the case
+   * of its file name, so that the index and history know it by one path only.
+   */
+  private onDisk(absPath: string): string {
+    const folder = realpathSync.native(dirname(absPath));
+    const wanted = basename(absPath);
+    const names = readdirSync(folder);
+    const name = names.includes(wanted)
+      ? wanted
+      : (names.find((n) => normalizeName(n) === normalizeName(wanted)) ?? wanted);
+    const root = realpathSync.native(this.wikiAbsDir);
+    return join(this.wikiAbsDir, relative(root, folder), name);
+  }
+
   /** Returns the path a page gets when only its title is known. */
   private defaultPath(title: string): string {
     return posix.join(this.schema.paths.wiki, `${this.linkResolver.slugify(title)}.md`);
   }
 
-  /** Validates a caller-supplied path for a new page and returns it normalized. */
-  private resolveNewPagePath(path: string): string {
+  /**
+   * Validates a caller-supplied path for a new page and returns it normalized. A restored
+   * page keeps its old name and may go through a linked folder that stays in the wiki.
+   */
+  private resolveNewPagePath(path: string, restoring = false): string {
     const absPath = safePath(this.vaultPath, path);
     const wikiDir = this.schema.paths.wiki;
     const segments = relative(this.wikiAbsDir, absPath).split(sep);
@@ -367,7 +605,7 @@ export class WikiManager {
     if (!absPath.endsWith('.md')) {
       throw new Error('Path must end with .md');
     }
-    if (segments.some((s) => s.startsWith('.') || INVALID_PATH_CHARS.test(s))) {
+    if (segments.some((s) => s.startsWith('.') || (!restoring && INVALID_PATH_CHARS.test(s)))) {
       throw new Error('Path must not contain hidden names or any of < > : " | ? * \\');
     }
 
@@ -380,7 +618,10 @@ export class WikiManager {
     while (parent !== this.wikiAbsDir && !existsSync(parent)) parent = dirname(parent);
     if (existsSync(parent)) {
       const expected = join(realpathSync(this.wikiAbsDir), relative(this.wikiAbsDir, parent));
-      if (realpathSync(parent) !== expected) {
+      const allowed = restoring
+        ? isInsideWiki(this.wikiAbsDir, parent)
+        : realpathSync(parent) === expected;
+      if (!allowed) {
         throw new Error('Path must not go through a symlinked folder');
       }
     }
@@ -396,6 +637,12 @@ export class WikiManager {
     if (isSameTitle(pageTitle, title)) return defaultPath;
     const match = await this.findByTitle(title);
     if (match) return match;
+
+    // A file name or path, as links can use it
+    const files = this.listWikiFiles();
+    const names = this.linkResolver.namePages(files.map((path) => ({ path })));
+    const named = names.get(normalizeName(title).replace(/\.md$/, ''));
+    if (named) return named;
 
     // A bare filename is only a fallback if slugifying did not discard punctuation.
     if (

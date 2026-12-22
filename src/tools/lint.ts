@@ -32,6 +32,7 @@ interface LintOutput {
   pages_without_frontmatter: string[];
   invalid_frontmatter: InvalidPage[];
   stale_index_entries: string[];
+  unindexed_pages: string[];
 }
 
 /**
@@ -55,6 +56,7 @@ export async function handleLint(
       pages_without_frontmatter: [],
       invalid_frontmatter: [],
       stale_index_entries: [],
+      unindexed_pages: [],
     };
   }
 
@@ -113,16 +115,23 @@ export async function handleLint(
   const staleIndexEntries: string[] = [];
   // Empty when the wiki is the vault root
   const wikiPrefix = posix.join(schema.paths.wiki, '/').replace(/^\.\//, '');
+  const indexedPages = new Set<string>();
   for (const { title, path } of entries) {
     if (path) {
       const pagePath = path.replace(/^\//, '');
+      indexedPages.add(pagePath);
       if (pagePath.startsWith(wikiPrefix) && pagePath.endsWith('.md') && !fileSet.has(pagePath)) {
         staleIndexEntries.push(title);
       }
-    } else if (
-      !linkResolver.resolveLink({ raw: title, target: title }, 'index.md', fileSet, names)
-    ) {
-      staleIndexEntries.push(title);
+    } else {
+      const page = linkResolver.resolveLink(
+        { raw: title, target: title },
+        'index.md',
+        fileSet,
+        names,
+      );
+      if (page) indexedPages.add(page);
+      else staleIndexEntries.push(title);
     }
   }
 
@@ -133,5 +142,6 @@ export async function handleLint(
     pages_without_frontmatter: pagesWithoutFrontmatter,
     invalid_frontmatter: invalidFrontmatter,
     stale_index_entries: staleIndexEntries,
+    unindexed_pages: files.filter((file) => !indexedPages.has(file)),
   };
 }
