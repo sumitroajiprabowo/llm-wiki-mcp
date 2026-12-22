@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -80,6 +88,25 @@ it('reads by title and by create and search paths when the wiki is the vault roo
   for (const lookup of [{ path: created.path }, { path: hit.path }, { title }]) {
     expect((await callJson('wiki_read_page', lookup)).content).toBe(content);
   }
+});
+
+it('uses the new settings right after wiki_init', async () => {
+  await callJson('wiki_init', { path: vaultPath, linkStyle: 'markdown' });
+  await callJson('wiki_create_page', { title: 'Page', content: '---\ntitle: Page\n---\n' });
+  expect(readFileSync(join(vaultPath, 'index.md'), 'utf-8')).toContain('[Page](wiki/page.md)');
+  const source = await callJson('wiki_ingest', { source_path: 'wiki/page.md' });
+  expect(source.schema.linkStyle).toBe('markdown');
+});
+
+it('reports a successful wiki_init even when the session vault cannot be reloaded', async () => {
+  writeFileSync(join(vaultPath, '.wiki-schema.yaml'), 'paths: [');
+  const other = await callJson('wiki_init', { path: join(vaultPath, 'other') });
+  expect(other.created).toContain('index.md');
+  expect(other.warning).toContain('Kept the previous settings');
+});
+
+it('still accepts the removed scope option of wiki_lint', async () => {
+  expect(await callJson('wiki_lint', { scope: 'recent' })).toHaveProperty('orphan_pages');
 });
 
 it('marks both unsuccessful results and thrown errors as tools/call errors', async () => {

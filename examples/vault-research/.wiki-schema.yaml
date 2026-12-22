@@ -4,7 +4,6 @@ linkStyle: "wikilink"
 paths:
   raw: "raw"
   wiki: "wiki"
-  assets: "raw/assets"
 pageTypes:
   source:
     description: "Summary of a research paper or article"

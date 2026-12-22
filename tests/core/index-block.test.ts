@@ -139,10 +139,10 @@ it('treats index.md and log.md as index and log when the wiki is the vault root'
     JSON.stringify([{ file: 'log.md' }, { file: 'page.md' }]),
   );
   const found = await handleSearch({ query: 'two' }, provider, vault, '.');
-  expect(found.results.map((r) => r.path)).toEqual(['page.md']);
+  expect(found.results.map((r) => r.path)).toEqual(['page.md', 'page-two.md']);
 
   rmSync(join(vault, 'page-two.md'));
-  const report = await handleLint({}, vault, schema, rootLinks);
+  const report = await handleLint(vault, schema, rootLinks);
   expect(report.stale_index_entries).toContain('Page two');
   await expect(wiki.createPage('Log', 'x', undefined, 'log.md')).rejects.toThrow();
 });

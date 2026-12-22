@@ -52,7 +52,7 @@ export async function handleInit(input: InitInput, configuredVault?: string): Pr
 
     const created: string[] = [];
 
-    const dirs = [schema.paths.raw, schema.paths.assets, schema.paths.wiki];
+    const dirs = [schema.paths.raw, `${schema.paths.raw}/assets`, schema.paths.wiki];
 
     // HTTP callers must not redirect scaffold writes through existing or dangling links.
     if (configuredVault !== undefined) {

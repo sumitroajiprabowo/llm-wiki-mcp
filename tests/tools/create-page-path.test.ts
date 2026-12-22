@@ -65,7 +65,7 @@ describe('wiki_create_page with path', () => {
     });
     expect(results.map((r) => r.path)).toEqual(['topics/ml/attention.md']);
 
-    const lint = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const lint = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(lint).toMatchObject({
       broken_links: [],
       stale_index_entries: [],

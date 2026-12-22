@@ -182,6 +182,6 @@ it('hides .llm-wiki when the wiki is the vault root', async () => {
   expect(root.listWikiFiles().join()).not.toContain('.llm-wiki');
   const options = { maxResults: 10, wikiDir: vault };
   expect(await new SimpleProvider().search('needle', options)).toEqual([]);
-  expect(JSON.stringify(await handleLint({}, vault, schema, resolver))).not.toContain('.llm-wiki');
+  expect(JSON.stringify(await handleLint(vault, schema, resolver))).not.toContain('.llm-wiki');
   await expect(root.readPage({ path: '.llm-wiki/private.md' })).rejects.toThrow();
 });

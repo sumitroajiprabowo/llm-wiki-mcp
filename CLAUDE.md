@@ -39,11 +39,11 @@ src/
 
 **search/** — `SearchProvider` interface with two implementations selected at startup by `detect.ts`:
 - `SimpleProvider` — pure-JS full-text grep over the wiki directory (always available, fallback)
-- `QmdProvider` — optional ranked keyword search; used when `qmd` is on PATH, with `SimpleProvider` as fallback
+- `QmdProvider` — optional ranked keyword search; used when `qmd` is on PATH; merges in `SimpleProvider` results by rank
 
 **tools/** — one file per MCP tool (`create-page.ts`, `read-page.ts`, etc.). Each exports a single `handleXxx` function that accepts plain input and a core module instance. `tools/index.ts` holds `registerTools`, which wires every handler to the MCP server with a Zod input schema.
 
-**server.ts** — `createServer(config)` constructs all core objects (loadSchema → LinkResolver → LogManager → IndexManager → WikiManager → detectSearchProvider), then calls `registerTools`.
+**server.ts** — `createServer(config)` detects the search provider and calls `registerTools`, which builds the core objects with `loadVault` (loadSchema → LinkResolver → LogManager → IndexManager → WikiManager) and builds them again after `wiki_init`.
 
 **cli.ts** — parses `--vault`, `--transport`, `--port`, `--allowed-host` flags; handles the `init` positional subcommand; connects the server to a stdio or HTTP transport.
 
@@ -52,7 +52,7 @@ src/
 - **Tools are thin handlers.** Each file in `src/tools/` does minimal work: validate input, call the appropriate core method, return the result. No file I/O or business logic belongs in tools; `init.ts`, `ingest.ts`, and `lint.ts` are existing exceptions that access the vault directly.
 - **Core modules own all state.** WikiManager, IndexManager, and LogManager are the only classes that write to the vault; `init.ts` creates its initial files. LinkResolver does no file I/O.
 - **SearchProvider is a runtime-detected interface.** `detectSearchProvider()` tries QmdProvider first; if unavailable it falls back to SimpleProvider. New providers must implement `name`, `available()`, `index()`, and `search()`.
-- **Schema drives configuration.** `loadSchema` merges user YAML with `DEFAULT_SCHEMA`; downstream code reads from the schema object rather than hardcoding paths or page type names. Some settings are loaded but not applied: `requiredFields` (only returned by `wiki_ingest`), `tags`, `log.prefix`, `paths.raw`, and `paths.assets`. The `scope` input of `wiki_lint` also has no effect.
+- **Schema drives configuration.** `loadSchema` merges user YAML with `DEFAULT_SCHEMA`; downstream code reads from the schema object rather than hardcoding paths or page type names. `requiredFields` and `tags.required` are only reported by `wiki_lint`; they never block a write.
 - **Link style is a first-class setting.** `LinkResolver` is constructed with `schema.linkStyle` and all link creation/parsing goes through it. `"wikilink"` produces `[[Page]]`; `"markdown"` produces `[Page](wiki/page.md)`.
 
 ## Testing

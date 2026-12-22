@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { SearchResult, SearchOptions } from '../config/types.js';
 import type { SearchProvider } from './search-provider.js';
@@ -18,12 +18,12 @@ async function runQmd(args: string[], cwd?: string): Promise<string> {
 
 /**
  * Search provider backed by the `qmd` CLI, which ranks results with a full-text index.
- * The user adds the wiki folder to qmd with `qmd collection add`. Until then, or when
- * qmd finds nothing in this wiki, simple search is used instead.
+ * The user adds the wiki folder to qmd with `qmd collection add`. Simple search
+ * results are merged in, so pages that qmd has not indexed yet are found too.
  */
 export class QmdProvider implements SearchProvider {
   name = 'qmd';
-  private fallback = new SimpleProvider();
+  private simple = new SimpleProvider();
 
   constructor(private run = runQmd) {}
 
@@ -42,9 +42,27 @@ export class QmdProvider implements SearchProvider {
     // no-op
   }
 
+  /**
+   * Orders pages by their best rank in either list, with qmd first when equal.
+   * The two providers score differently, so the score becomes 1 / rank.
+   */
   async search(query: string, options: SearchOptions): Promise<SearchResult[]> {
-    const results = await this.searchQmd(query, options).catch(() => []);
-    return results.length > 0 ? results : this.fallback.search(query, options);
+    const lists = [
+      await this.searchQmd(query, options).catch(() => []),
+      await this.simple.search(query, options),
+    ];
+    const ranked = lists
+      .flatMap((list) => list.map((result, i) => ({ ...result, score: 1 / (i + 1) })))
+      .sort((a, b) => b.score - a.score);
+    // The same file can be spelled differently, for example after a case-only rename
+    const seen = new Set<string>();
+    return ranked
+      .filter(({ path }) => {
+        const { dev, ino } = statSync(join(options.wikiDir, path), { bigint: true });
+        const id = `${dev}:${ino}`;
+        return !seen.has(id) && seen.add(id);
+      })
+      .slice(0, options.maxResults);
   }
 
   private async searchQmd(query: string, options: SearchOptions): Promise<SearchResult[]> {
@@ -53,27 +71,25 @@ export class QmdProvider implements SearchProvider {
     const limit = String(Math.max(maxResults * 5, 50));
     const args = ['search', '--full-path', '--json', '-n', limit, '--', query];
     const items = JSON.parse(await this.run(args, wikiDir)) as Record<string, unknown>[];
-    const root = realpathSync(wikiDir);
+    const root = realpathSync.native(wikiDir);
 
-    return items
-      .flatMap((item) => {
-        try {
-          // Throws for pages that were deleted after qmd indexed them
-          const file = realpathSync(resolve(root, String(item.file)));
-          const path = relative(root, file);
-          if (path.startsWith('..') || isAbsolute(path) || isVaultFile(root, file)) return [];
+    return items.flatMap((item) => {
+      try {
+        // Throws for pages that were deleted after qmd indexed them
+        const file = realpathSync.native(resolve(root, String(item.file)));
+        const path = relative(root, file);
+        if (path.startsWith('..') || isAbsolute(path) || isVaultFile(root, file)) return [];
 
-          return {
-            path: path.split(sep).join('/'),
-            title: parsePage(readFileSync(file, 'utf-8')).title ?? String(item.title ?? path),
-            // Drop the line position that qmd puts before the text
-            snippet: String(item.snippet ?? '').replace(/^@@.*@@.*\n+/, ''),
-            score: Number(item.score ?? 0),
-          };
-        } catch {
-          return [];
-        }
-      })
-      .slice(0, maxResults);
+        return {
+          path: path.split(sep).join('/'),
+          title: parsePage(readFileSync(file, 'utf-8')).title ?? String(item.title ?? path),
+          // Drop the line position that qmd puts before the text
+          snippet: String(item.snippet ?? '').replace(/^@@.*@@.*\n+/, ''),
+          score: Number(item.score ?? 0),
+        };
+      } catch {
+        return [];
+      }
+    });
   }
 }

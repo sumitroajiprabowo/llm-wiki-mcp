@@ -4,7 +4,6 @@ linkStyle: "markdown"
 paths:
   raw: "raw"
   wiki: "wiki"
-  assets: "raw/assets"
 pageTypes:
   source:
     description: "Notes from a book, article, or podcast"

@@ -138,6 +138,6 @@ it('reports pages that are missing from the index', async () => {
     `${file('index.md')}`.replace('## ', '- [[by-hand]]\n\n## '),
   );
 
-  const result = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const result = await handleLint(vault, DEFAULT_SCHEMA, links);
   expect(result.unindexed_pages).toEqual(['wiki/b.md']);
 });

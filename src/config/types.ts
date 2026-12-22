@@ -15,22 +15,13 @@ export interface WikiSchema {
     raw: string;
     /** Where generated wiki pages live. */
     wiki: string;
-    /** Where binary assets (images, diagrams) are kept. */
-    assets: string;
   };
   /** Registry of allowed page types, each with its own required frontmatter fields. */
   pageTypes: Record<string, PageTypeConfig>;
   /** Tagging rules for wiki pages. */
   tags: {
-    /** If true, every page must have at least one tag. */
+    /** If true, `wiki_lint` reports pages without a tag. */
     required: boolean;
-    /** Suggested tags shown to LLMs when creating pages. */
-    suggested: string[];
-  };
-  /** Configuration for the append-only changelog. */
-  log: {
-    /** Template string for each log entry heading. Supports `{date}`, `{operation}`, `{title}`. */
-    prefix: string;
   };
 }
 
@@ -38,7 +29,7 @@ export interface WikiSchema {
 export interface PageTypeConfig {
   /** Human-readable explanation of what this page type represents. */
   description: string;
-  /** Frontmatter keys that must be present for this page type. */
+  /** Frontmatter keys this page type should have. `wiki_lint` reports missing ones. */
   requiredFields: string[];
 }
 
@@ -140,7 +131,6 @@ export const DEFAULT_SCHEMA: WikiSchema = {
   paths: {
     raw: 'raw',
     wiki: 'wiki',
-    assets: 'raw/assets',
   },
   pageTypes: {
     source: {
@@ -162,10 +152,6 @@ export const DEFAULT_SCHEMA: WikiSchema = {
   },
   tags: {
     required: false,
-    suggested: [],
-  },
-  log: {
-    prefix: '## [{date}] {operation} | {title}',
   },
 };
 

@@ -30,7 +30,7 @@ it.each([nested, '---\ntags: &a [*a]\n---\n'])(
   'reports excessive or cyclic aliases in lint and refuses writes',
   async (raw) => {
     writeFileSync(join(vault, 'wiki/bad.md'), raw);
-    const report = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+    const report = await handleLint(vault, DEFAULT_SCHEMA, links);
     expect(report.invalid_frontmatter).toEqual([
       { path: 'wiki/bad.md', error: expect.stringMatching(/alias/i) },
     ]);
@@ -57,7 +57,7 @@ it('resolves live index titles and checks only entry links for staleness', async
     ].join('\n'),
   );
 
-  const report = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const report = await handleLint(vault, DEFAULT_SCHEMA, links);
   expect(report).toMatchObject({
     orphan_pages: ['wiki/other.md'],
     broken_links: [{ from: 'wiki/other.md', to: 'Deleted' }],
@@ -70,7 +70,7 @@ it('skips page links that point outside the wiki during lint', async () => {
   const target = join(vault, 'outside.md');
   writeFileSync(target, '[[Outside Content]]');
   symlinkSync(target, join(vault, 'wiki/link.md'));
-  const report = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const report = await handleLint(vault, DEFAULT_SCHEMA, links);
   expect(report.broken_links).toEqual([]);
   expect(report.orphan_pages).toEqual([]);
 });
@@ -85,7 +85,7 @@ it('still decodes hand-written Markdown paths and ignores web links in the index
       '- [Gone](wiki/gone.md)',
     ].join('\n'),
   );
-  const report = await handleLint({}, vault, DEFAULT_SCHEMA, new LinkResolver('markdown', 'wiki'));
+  const report = await handleLint(vault, DEFAULT_SCHEMA, new LinkResolver('markdown', 'wiki'));
   expect(report.stale_index_entries).toEqual(['Gone']);
 });
 
@@ -95,7 +95,7 @@ it('treats index path comments as literal filenames, including # and percent esc
     join(vault, 'index.md'),
     '- [[C#]] <!-- path: wiki/c#.md -->\n- [[Encoded]] <!-- path: wiki/a%20b.md -->',
   );
-  const report = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const report = await handleLint(vault, DEFAULT_SCHEMA, links);
   expect(report.stale_index_entries).toEqual(['C#', 'Encoded']);
 });
 
@@ -103,12 +103,12 @@ it('ignores index links outside the wiki folder', async () => {
   mkdirSync(join(vault, 'raw'));
   writeFileSync(join(vault, 'raw/n.md'), 'Source');
   writeFileSync(join(vault, 'index.md'), '- [src](raw/n.md)\n- [other](wiki-other/n.md)');
-  const report = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const report = await handleLint(vault, DEFAULT_SCHEMA, links);
   expect(report.stale_index_entries).toEqual([]);
 });
 
 it('checks asterisk bullets without treating summary links as entries', async () => {
   writeFileSync(join(vault, 'index.md'), '* [[Gone]] — See [[Summary]]');
-  const report = await handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const report = await handleLint(vault, DEFAULT_SCHEMA, links);
   expect(report.stale_index_entries).toEqual(['Gone']);
 });
