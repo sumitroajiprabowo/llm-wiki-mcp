@@ -12,12 +12,24 @@ import { handleEditPage } from './edit-page.js';
 import { handleDeletePage } from './delete-page.js';
 import { handleIngest } from './ingest.js';
 import { filterSchema, handleSearch, maxResultsSchema } from './search.js';
+import { handleList, pagingSchema } from './list.js';
+import { handleBacklinks } from './backlinks.js';
 import { handleLint } from './lint.js';
 
 const expectedHash = z
   .string()
   .optional()
   .describe('Hash from when you last read or saved the page. Fails if the page changed since then');
+
+const filters = {
+  tags: z
+    .array(filterSchema)
+    .optional()
+    .describe('Only return pages that have all of these tags, ignoring case'),
+  type: filterSchema
+    .optional()
+    .describe('Only return pages with this frontmatter type, ignoring case, e.g. concept'),
+};
 
 /** The vault's settings and the services built from them. */
 export interface Vault {
@@ -309,16 +321,34 @@ export function registerTools(server: McpServer, services: Services): void {
         max_results: maxResultsSchema
           .optional()
           .describe('Maximum results to return (default: 10, capped at 100)'),
-        tags: z
-          .array(filterSchema)
-          .optional()
-          .describe('Only return pages that have all of these tags, ignoring case'),
-        type: filterSchema
-          .optional()
-          .describe('Only return pages with this frontmatter type, ignoring case, e.g. concept'),
+        ...filters,
       }),
     },
     (input) => toolResult(handleSearch(input, searchProvider, vaultPath, schema.paths.wiki)),
+  );
+
+  server.registerTool(
+    'wiki_list',
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      title: 'List Wiki Pages',
+      description:
+        'List wiki pages by path with their title, type and tags, optionally filtered by tags and type. Returns one part of the list and the total number of matches',
+      inputSchema: z.object({ ...filters, ...pagingSchema }),
+    },
+    (input) => toolResult(handleList(input, wikiManager), MAX_OUTPUT_BYTES),
+  );
+
+  server.registerTool(
+    'wiki_backlinks',
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      title: 'Find Backlinks',
+      description:
+        'List the paths of the wiki pages that link to a page, e.g. before changing or deleting it. Returns one part of the list and the total number',
+      inputSchema: z.object({ path: pagePath, ...pagingSchema }),
+    },
+    (input) => toolResult(handleBacklinks(input, wikiManager), MAX_OUTPUT_BYTES),
   );
 
   server.registerTool(

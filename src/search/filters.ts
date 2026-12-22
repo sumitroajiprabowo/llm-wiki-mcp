@@ -27,15 +27,20 @@ export function listTags(tags: unknown): string[] {
   return typeof tags === 'string' ? tags.split(',') : textValues(tags);
 }
 
+/** Returns a page's type as text, or undefined when it is missing or not a single value. */
+export function readType(type: unknown): string | undefined {
+  return Array.isArray(type) ? undefined : textValues(type)[0];
+}
+
 /** Checks that a page has the wanted type and all wanted tags, ignoring case. */
 export function matchesFilters(
   data: Record<string, unknown>,
   { tags = [], type }: Pick<SearchOptions, 'tags' | 'type'>,
 ): boolean {
   const pageTags = new Set(listTags(data.tags).map(toKey));
+  const pageType = readType(data.type);
   return (
     tags.every((tag) => pageTags.has(toKey(tag))) &&
-    (type === undefined ||
-      (!Array.isArray(data.type) && textValues(data.type).map(toKey).includes(toKey(type))))
+    (type === undefined || (pageType !== undefined && toKey(pageType) === toKey(type)))
   );
 }
