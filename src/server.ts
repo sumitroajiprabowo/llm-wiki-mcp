@@ -32,7 +32,7 @@ function loadVault(vaultPath: string): Vault {
 export async function createServer(config: ServerConfig): Promise<McpServer> {
   const { vaultPath } = config;
 
-  // Pick the best available full-text search backend (e.g., ripgrep)
+  // Pick the best available search backend: qmd if installed, otherwise the built-in one
   const searchProvider = await detectSearchProvider();
 
   const server = new McpServer(
