@@ -9,6 +9,7 @@ import {
   realpathSync,
 } from 'node:fs';
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
+import { applyEdit, type PageEdit } from '../utils/apply-edit.js';
 import { atomicWrite } from '../utils/atomic-write.js';
 import { withVaultLock } from '../utils/vault-lock.js';
 import type {
@@ -222,6 +223,20 @@ export class WikiManager {
    * With `expectedHash`, fails if the file no longer has that SHA-256 hash.
    */
   async updatePage(path: string, content: string, expectedHash?: string): Promise<WriteResult> {
+    return this.rewritePage(path, () => Buffer.from(content), expectedHash);
+  }
+
+  /** Changes part of an existing page. Otherwise the same as `updatePage`. */
+  async editPage(path: string, edit: PageEdit, expectedHash?: string): Promise<WriteResult> {
+    return this.rewritePage(path, (current) => applyEdit(current, edit), expectedHash);
+  }
+
+  /** Replaces a page with what `change` makes of its current content, all under one lock. */
+  private async rewritePage(
+    path: string,
+    change: (current: Buffer) => Buffer,
+    expectedHash?: string,
+  ): Promise<WriteResult> {
     return withVaultLock(this.vaultPath, async () => {
       let absPath = safePath(this.vaultPath, path);
 
@@ -233,7 +248,8 @@ export class WikiManager {
       const conflict = findConflict(absPath, path, expectedHash);
       if (conflict) return { success: false, path, message: conflict };
 
-      const parsed = parseNewPage(content);
+      const content = change(readFileSync(absPath));
+      const parsed = parseNewPage(content.toString('utf-8'));
       const indexPath = this.toVaultPath(absPath);
       if (parsed.title !== undefined && !isSameTitle(this.readTitle(indexPath), parsed.title)) {
         const sameTitle = await this.findByTitle(parsed.title, absPath);
@@ -247,7 +263,7 @@ export class WikiManager {
       }
 
       this.assertWikiPage(absPath);
-      if (!readFileSync(absPath).equals(Buffer.from(content))) {
+      if (!readFileSync(absPath).equals(content)) {
         await this.saveVersion(indexPath, absPath, 'update');
       }
       await atomicWrite(absPath, content);

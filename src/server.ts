@@ -35,10 +35,13 @@ export async function createServer(config: ServerConfig): Promise<McpServer> {
   // Pick the best available full-text search backend (e.g., ripgrep)
   const searchProvider = await detectSearchProvider();
 
-  const server = new McpServer({
-    name: 'llm-wiki-mcp',
-    version: VERSION,
-  });
+  const server = new McpServer(
+    { name: 'llm-wiki-mcp', version: VERSION },
+    {
+      instructions:
+        'To change part of a page, prefer wiki_edit_page over resending the whole page with wiki_update_page.',
+    },
+  );
 
   // Expose all wiki tools (create, read, update, delete, search, etc.)
   registerTools(server, {
