@@ -1,8 +1,8 @@
-# CLAUDE.md — wiki-mcp
+# CLAUDE.md — llm-wiki-mcp
 
 ## Project overview
 
-wiki-mcp is a Model Context Protocol (MCP) server that exposes a structured knowledge wiki as a set of LLM tools. It lets an LLM agent create, read, update, delete, search, and lint Markdown pages stored in a local vault directory. The vault layout is Obsidian-compatible: pages live under `wiki/`, raw source documents under `raw/`, and a `.wiki-schema.yaml` file controls naming conventions, page types, link style, and log format. The server can run over stdio (default) or HTTP/SSE, and ships a `wiki-mcp` CLI binary for init and server startup.
+llm-wiki-mcp is a Model Context Protocol (MCP) server that exposes a structured knowledge wiki as a set of LLM tools. It lets an LLM agent create, read, update, delete, search, and lint Markdown pages stored in a local vault directory. The vault layout is Obsidian-compatible: pages live under `wiki/`, raw source documents under `raw/`, and a `.wiki-schema.yaml` file controls page types, link style, and the wiki folder. The server can run over stdio (default) or Streamable HTTP, and ships an `llm-wiki-mcp` CLI binary for init and server startup.
 
 ## Commands
 
@@ -10,12 +10,13 @@ wiki-mcp is a Model Context Protocol (MCP) server that exposes a structured know
 npm run build      # compile TypeScript to dist/ via tsup
 npm run dev        # watch mode (tsup --watch)
 npm test           # run all tests once with vitest
-npm run lint       # type-check only (tsc --noEmit), no emitted files
+npm run lint       # ESLint on src/ and tests/
+npm run type-check # type-check only (tsc --noEmit), no emitted files
 ```
 
 ## Architecture
 
-The source is split into four layers under `src/`:
+The source is split into five layers under `src/`:
 
 ```
 src/
@@ -23,6 +24,7 @@ src/
   core/            # business logic classes
   search/          # search provider abstraction and implementations
   tools/           # thin MCP tool handlers
+  utils/           # shared helpers: page listing, frontmatter parsing, safe paths
   server.ts        # server factory (createServer)
   cli.ts           # CLI entry point
 ```
@@ -31,8 +33,8 @@ src/
 
 **core/** — four classes that handle all business logic:
 - `WikiManager` — CRUD for wiki pages; calls IndexManager and LogManager on every write
-- `IndexManager` — maintains `wiki-index.json` (title, path, pageType, summary for each page)
-- `LogManager` — appends structured entries to a Markdown log file inside the vault
+- `IndexManager` — maintains `index.md` at the vault root (title, path, pageType, summary for each page)
+- `LogManager` — appends structured entries to `log.md` at the vault root
 - `LinkResolver` — slugifies titles, creates links in the configured style, and parses links out of page content
 
 **search/** — `SearchProvider` interface with two implementations selected at startup by `detect.ts`:
@@ -43,14 +45,14 @@ src/
 
 **server.ts** — `createServer(config)` constructs all core objects (loadSchema → LinkResolver → LogManager → IndexManager → WikiManager → detectSearchProvider), then calls `registerTools`.
 
-**cli.ts** — parses `--vault`, `--transport`, `--port` flags; handles the `init` positional subcommand; connects the server to a stdio or HTTP transport.
+**cli.ts** — parses `--vault`, `--transport`, `--port`, `--allowed-host` flags; handles the `init` positional subcommand; connects the server to a stdio or HTTP transport.
 
 ## Key patterns
 
-- **Tools are thin handlers.** Each file in `src/tools/` does minimal work: validate input, call the appropriate core method, return the result. No file I/O or business logic belongs in tools.
-- **Core modules own all state.** WikiManager, IndexManager, LogManager, and LinkResolver are the only classes that read or write the vault.
+- **Tools are thin handlers.** Each file in `src/tools/` does minimal work: validate input, call the appropriate core method, return the result. No file I/O or business logic belongs in tools; `init.ts`, `ingest.ts`, and `lint.ts` are existing exceptions that access the vault directly.
+- **Core modules own all state.** WikiManager, IndexManager, and LogManager are the only classes that write to the vault; `init.ts` creates its initial files. LinkResolver does no file I/O.
 - **SearchProvider is a runtime-detected interface.** `detectSearchProvider()` tries QmdProvider first; if unavailable it falls back to SimpleProvider. New providers must implement `name`, `available()`, `index()`, and `search()`.
-- **Schema drives configuration.** `loadSchema` merges user YAML with `DEFAULT_SCHEMA`; downstream code reads from the schema object rather than hardcoding paths or page type names.
+- **Schema drives configuration.** `loadSchema` merges user YAML with `DEFAULT_SCHEMA`; downstream code reads from the schema object rather than hardcoding paths or page type names. Some settings are loaded but not applied: `requiredFields` (only returned by `wiki_ingest`), `tags`, `log.prefix`, `paths.raw`, and `paths.assets`. The `scope` input of `wiki_lint` also has no effect.
 - **Link style is a first-class setting.** `LinkResolver` is constructed with `schema.linkStyle` and all link creation/parsing goes through it. `"wikilink"` produces `[[Page]]`; `"markdown"` produces `[Page](wiki/page.md)`.
 
 ## Testing
@@ -63,6 +65,7 @@ tests/
   core/
   search/
   tools/
+  utils/
   fixtures/        # temp files created and deleted per test
 ```
 

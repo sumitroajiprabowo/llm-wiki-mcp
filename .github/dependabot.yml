@@ -23,6 +23,9 @@ updates:
       # typescript-eslint supports TypeScript below 6.1
       - dependency-name: "typescript"
         versions: [">=6.1.0"]
+      # Types must match the oldest supported Node.js major
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
