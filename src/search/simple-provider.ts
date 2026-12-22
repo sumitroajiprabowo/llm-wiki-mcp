@@ -5,6 +5,15 @@ import type { SearchProvider } from './search-provider.js';
 import { listPages } from '../utils/list-pages.js';
 import { parsePage } from '../utils/parse-page.js';
 
+/** Joins frontmatter tags into lowercase text. Tags may be a list or a string; other values are skipped. */
+function tagText(tags: unknown): string {
+  return [tags]
+    .flat()
+    .filter((tag) => typeof tag === 'string' || typeof tag === 'number')
+    .join(' ')
+    .toLowerCase();
+}
+
 /**
  * Zero-dependency fallback search provider.
  * Performs brute-force substring matching over every Markdown file in the wiki.
@@ -25,8 +34,8 @@ export class SimpleProvider implements SearchProvider {
 
   /**
    * Scores each Markdown file against whitespace-tokenized query terms.
-   * Title matches are weighted 3x higher than body occurrences to surface
-   * the most relevant pages first.
+   * A title match scores 3 and a tag match 2 per term; all body occurrences
+   * together score below 1. Equal scores are ordered by path.
    */
   async search(query: string, options: SearchOptions): Promise<SearchResult[]> {
     const { maxResults, wikiDir } = options;
@@ -44,8 +53,10 @@ export class SimpleProvider implements SearchProvider {
       const title = parsed.title ?? basename(file, '.md');
       const body = parsed.body.toLowerCase();
       const titleLower = title.toLowerCase();
+      const tags = tagText(parsed.data.tags);
 
       let score = 0;
+      const bodyScores: number[] = [];
       let matchedSnippet = '';
 
       for (const term of terms) {
@@ -54,8 +65,12 @@ export class SimpleProvider implements SearchProvider {
           score += 3;
         }
 
+        if (tags.includes(term)) {
+          score += 2;
+        }
+
         const bodyMatches = body.split(term).length - 1;
-        score += bodyMatches;
+        bodyScores.push(bodyMatches / (bodyMatches + 1));
 
         // Capture a context window around the first body match for the snippet
         if (!matchedSnippet && bodyMatches > 0) {
@@ -67,18 +82,22 @@ export class SimpleProvider implements SearchProvider {
         }
       }
 
+      // The whole body adds less than 1, so it never outranks a title or tag match.
+      // Adding in a fixed order gives permuted term counts exactly the same score.
+      const bodyScore = bodyScores.sort((a, b) => a - b).reduce((sum, value) => sum + value, 0);
+      score += bodyScore / terms.length;
+
       if (score > 0) {
         scored.push({
           path: file,
           title,
           snippet: matchedSnippet,
-          // Normalize to 0-1 range; 5 is the assumed max points per term
-          score: Math.min(score / (terms.length * 5), 1),
+          score,
         });
       }
     }
 
-    scored.sort((a, b) => b.score - a.score);
+    scored.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : 1));
     return scored.slice(0, maxResults);
   }
 }
