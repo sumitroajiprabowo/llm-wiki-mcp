@@ -121,11 +121,15 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_edit_page` | Change part of a page without resending the rest: replace `old_text`, which must occur exactly once, with `new_text`, or add `append` at the end. Accepts `expected_hash` as well |
 | `wiki_delete_page` | Delete a wiki page and report broken links. Accepts `expected_hash` as well |
 | `wiki_search` | Search across wiki pages by keyword. `tags` (a page must have all of them) and `type` narrow the results |
+| `wiki_list` | List pages by path with their title, type and tags. `tags` and `type` filter as in `wiki_search`. Use `limit` (default 100, at most 500) and `offset` for paging; `total` counts all matches |
+| `wiki_backlinks` | List the pages that link to the page at `path`. Accepts `limit` and `offset` as well |
 | `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter and required fields, stale and missing index entries |
 | `wiki_page_history` | List saved earlier versions of a page, including a deleted one |
 | `wiki_restore_page` | Restore a saved version and its index entry. The current content is saved first |
 | `wiki_purge_history` | Permanently delete saved versions of one page or of all pages |
 | `wiki_rebuild_index` | Compare `index.md` with the page files. Writes only with `apply: true` |
+
+When a list is too long for one result, `pages_omitted` or `backlinks_omitted` says how many items were left out. Continue with a higher `offset`.
 
 Creating, updating and editing a page also return its new `hash`. A `warning` in the result means that the page was saved or deleted, but `index.md` or `log.md` could not be updated.
 

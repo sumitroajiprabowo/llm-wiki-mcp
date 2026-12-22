@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  statSync,
 } from 'node:fs';
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import { applyEdit, type PageEdit } from '../utils/apply-edit.js';
@@ -17,8 +18,10 @@ import type {
   IndexEntry,
   WikiSchema,
   PageData,
+  PageSummary,
   PageVersion,
   RebuildResult,
+  SearchOptions,
   WriteResult,
 } from '../config/types.js';
 import {
@@ -30,6 +33,7 @@ import {
 import { cleanType, type IndexManager } from './index-manager.js';
 import type { LogManager } from './log-manager.js';
 import { HistoryManager } from './history-manager.js';
+import { listTags, matchesFilters, readType } from '../search/filters.js';
 import { isInsideWiki, safePath } from '../utils/safe-path.js';
 import { isVaultFile, listPages } from '../utils/list-pages.js';
 import { parseNewPage, parsePage } from '../utils/parse-page.js';
@@ -41,6 +45,14 @@ const INVALID_PATH_CHARS = /[<>:"|?*\\]|\p{Cc}/u;
 /** Compares titles, ignoring case, surrounding whitespace, and how accents are encoded. */
 function isSameTitle(a: string | undefined, b: string): boolean {
   return a !== undefined && normalizeName(a) === normalizeName(b);
+}
+
+/** Most tags shown per page in a listing. */
+const MAX_LISTED_TAGS = 50;
+
+/** Trims text for a listing and cuts it to 200 characters, so one page cannot fill the output. */
+function shorten(text = ''): string {
+  return [...text.trim().slice(0, 400)].slice(0, 200).join('');
 }
 
 function sha256(data: string | Buffer): string {
@@ -341,6 +353,42 @@ export class WikiManager {
 
       return { success: true, message: `Deleted: ${path}`, brokenLinks, ...recorded };
     });
+  }
+
+  /**
+   * Lists the pages that match the filters, ordered by path. A page with damaged
+   * frontmatter, or that cannot be read, is listed by its file name.
+   */
+  async listPages(filters: Pick<SearchOptions, 'tags' | 'type'> = {}): Promise<PageSummary[]> {
+    return this.listWikiFiles()
+      .sort()
+      .flatMap((path) => {
+        let raw = '';
+        try {
+          raw = readFileSync(join(this.vaultPath, path), 'utf-8');
+        } catch {
+          // The page still exists, so list what is known about it
+        }
+        const { data, title } = parsePage(raw);
+        if (!matchesFilters(data, filters)) return [];
+        return {
+          path,
+          title: shorten(title) || basename(path, '.md'),
+          type: shorten(readType(data.type)) || undefined,
+          tags: listTags(data.tags).map(shorten).filter(Boolean).slice(0, MAX_LISTED_TAGS),
+        };
+      });
+  }
+
+  /** Lists the other pages that link to a page, ordered by path. Throws if it does not exist. */
+  async backlinks(path: string): Promise<string[]> {
+    const absPath = safePath(this.vaultPath, path);
+    if (!existsSync(absPath) || !statSync(absPath).isFile()) {
+      throw new Error(`Page not found: ${path}`);
+    }
+    this.assertWikiPage(absPath);
+    const indexPath = this.toVaultPath(this.onDisk(absPath));
+    return this.findBacklinks(indexPath, await this.indexManager.read()).sort();
   }
 
   /** Lists the saved versions of a page, newest first. Works for deleted pages too. */

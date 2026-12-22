@@ -92,6 +92,16 @@ export interface SearchOptions {
   type?: string;
 }
 
+/** A page in a listing. */
+export interface PageSummary {
+  /** Path relative to the vault root. */
+  path: string;
+  /** Frontmatter title, or the file name when there is none. */
+  title: string;
+  type?: string;
+  tags: string[];
+}
+
 /** Represents a wiki page read from disk, including its parsed frontmatter. */
 export interface PageData {
   /** Full Markdown content (including frontmatter block). */

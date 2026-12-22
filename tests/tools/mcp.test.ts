@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -125,13 +126,15 @@ it('marks both unsuccessful results and thrown errors as tools/call errors', asy
   }
 });
 
-it('advertises read-only and destructive annotations on all thirteen tools', async () => {
+it('advertises read-only and destructive annotations on all fifteen tools', async () => {
   const { tools } = await client.request({ method: 'tools/list' });
-  expect(tools).toHaveLength(13);
+  expect(tools).toHaveLength(15);
   for (const { name, annotations } of tools) {
     expect(annotations, name).toMatchObject({
       readOnlyHint: [
         'wiki_read_page',
+        'wiki_list',
+        'wiki_backlinks',
         'wiki_search',
         'wiki_lint',
         'wiki_ingest',
@@ -479,4 +482,160 @@ it('takes either a path or all: true to purge history', async () => {
     expect((await client.call('wiki_purge_history', args)).isError).toBe(true);
   }
   expect((await client.call('wiki_purge_history', { all: true })).isError).toBeFalsy();
+});
+
+/** Writes pages below the wiki folder. */
+function writePages(pages: Record<string, string>, wiki = 'wiki') {
+  for (const [path, content] of Object.entries(pages)) {
+    mkdirSync(join(vaultPath, wiki, path, '..'), { recursive: true });
+    writeFileSync(join(vaultPath, wiki, path), content);
+  }
+}
+
+it('lists pages by path with title, type and tags, also when a page is damaged', async () => {
+  writePages({
+    'b.md': '---\ntitle: " Bee "\ntype: " concept "\ntags: isp, Core,\n---\n',
+    'a/z.md': '---\ntitle: 2026\ntags: [isp, 5]\n---\n',
+    'B.x.md': 'No frontmatter',
+    'broken.md': '---\ntitle: [\n---\n',
+    'odd.md': '---\ntitle: " "\ntype: [concept]\ntags: { a: b }\n---\n',
+    'locked.md': '---\ntitle: Locked\n---\n',
+  });
+  chmodSync(join(vaultPath, 'wiki/locked.md'), 0);
+  // Windows and root can still read the file
+  let locked = 'locked';
+  try {
+    readFileSync(join(vaultPath, 'wiki/locked.md'));
+    locked = 'Locked';
+  } catch {
+    // expected
+  }
+
+  expect(await callJson('wiki_list', {})).toEqual({
+    total: 6,
+    pages: [
+      { path: 'wiki/B.x.md', title: 'B.x', tags: [] },
+      { path: 'wiki/a/z.md', title: '2026', tags: ['isp', '5'] },
+      { path: 'wiki/b.md', title: 'Bee', type: 'concept', tags: ['isp', 'Core'] },
+      { path: 'wiki/broken.md', title: 'broken', tags: [] },
+      { path: 'wiki/locked.md', title: locked, tags: [] },
+      { path: 'wiki/odd.md', title: 'odd', tags: [] },
+    ],
+  });
+  expect(existsSync(join(vaultPath, '.llm-wiki'))).toBe(false);
+});
+
+it('shortens huge titles, types and tags so that paging goes on', async () => {
+  const huge = '😀'.repeat(100_000);
+  const tags = Array.from({ length: 1000 }, (_, i) => `${i}${huge.slice(0, 1000)}`);
+  writePages({
+    'a.md': '',
+    'b.md': `---\ntitle: ${huge}\ntype: ${huge}\ntags: [${tags}]\n---\n`,
+    'c.md': '',
+  });
+  const result = await callJson('wiki_list', { offset: 1 });
+  expect(result).not.toHaveProperty('pages_omitted');
+  expect(result.pages.map((p: { path: string }) => p.path)).toEqual(['wiki/b.md', 'wiki/c.md']);
+  const [page] = result.pages;
+  expect(page).toMatchObject({ title: '😀'.repeat(200), type: '😀'.repeat(200) });
+  expect(page.tags).toHaveLength(50);
+  expect(page.tags[0]).toBe(`0${'😀'.repeat(199)}`);
+});
+
+it('filters wiki_list like wiki_search and counts all matches', async () => {
+  for (const name of ['a', 'b', 'c']) {
+    writePages({ [`${name}.md`]: '---\ntype: Concept\ntags: [ISP, core]\n---\nneedle' });
+  }
+  writePages({
+    'd.md': '---\ntype: source\ntags: [isp, core]\n---\nneedle',
+    'e.md': '---\ntype: concept\ntags: [isp]\n---\nneedle',
+  });
+  const filters = { tags: [' isp ', 'CORE'], type: 'concept' };
+  const paths = (list: { path: string }[]) => list.map((page) => page.path);
+
+  const all = await callJson('wiki_list', filters);
+  const { results } = await callJson('wiki_search', { query: 'needle', ...filters });
+  expect(paths(all.pages)).toEqual(['wiki/a.md', 'wiki/b.md', 'wiki/c.md']);
+  expect(paths(results).sort()).toEqual(paths(all.pages));
+
+  const second = await callJson('wiki_list', { ...filters, limit: 1, offset: 1 });
+  expect(second.total).toBe(3);
+  expect(paths(second.pages)).toEqual(['wiki/b.md']);
+  expect(await callJson('wiki_list', { ...filters, offset: 3 })).toEqual({ total: 3, pages: [] });
+});
+
+it('finds and pages backlinks the way wiki_delete_page reports them', async () => {
+  writePages({
+    'target.md': '---\ntitle: The Target\n---\n[[The Target]]',
+    'c.md': 'See [[the target|this]]',
+    'topics/b.md': '[[target#Part]]',
+    'a.md': '[[The Target]] and [[The Target]]',
+    'code.md': '`[[The Target]]`',
+  });
+  const path = 'wiki/target.md';
+  const backlinks = ['wiki/a.md', 'wiki/c.md', 'wiki/topics/b.md'];
+  expect(await callJson('wiki_backlinks', { path })).toEqual({ total: 3, backlinks });
+  expect(await callJson('wiki_backlinks', { path, limit: 1, offset: 1 })).toEqual({
+    total: 3,
+    backlinks: ['wiki/c.md'],
+  });
+  expect(await callJson('wiki_backlinks', { path: 'wiki/a.md' })).toEqual({
+    total: 0,
+    backlinks: [],
+  });
+  expect(existsSync(join(vaultPath, '.llm-wiki'))).toBe(false);
+  const deleted = await callJson('wiki_delete_page', { path });
+  expect(deleted.brokenLinks.sort()).toEqual(backlinks);
+});
+
+it('lists pages and Markdown backlinks when the wiki is the vault root', async () => {
+  await client.close();
+  writeFileSync(join(vaultPath, '.wiki-schema.yaml'), 'linkStyle: markdown\npaths: { wiki: "." }');
+  await connect();
+  writePages(
+    {
+      'index.md': '[Page](page.md)',
+      'log.md': '',
+      'page.md': '',
+      'sub/one.md': '[Page](../page.md)',
+      'two.md': '[Page](page.md)',
+    },
+    '.',
+  );
+  const { total, pages } = await callJson('wiki_list', {});
+  expect(total).toBe(3);
+  expect(pages.map((p: { path: string }) => p.path)).toEqual(['page.md', 'sub/one.md', 'two.md']);
+  for (const path of ['page.md', './page.md']) {
+    expect((await callJson('wiki_backlinks', { path })).backlinks).toEqual([
+      'sub/one.md',
+      'two.md',
+    ]);
+  }
+});
+
+it.each([
+  ['wiki/missing.md', /Page not found: wiki\/missing\.md/],
+  ['wiki/dir.md', /Page not found: wiki\/dir\.md/],
+  ['../outside.md', /within the vault/],
+  ['raw/source.md', /Only \.md pages in the wiki folder/],
+])('rejects wiki_backlinks for %s', async (path, message) => {
+  writePages({ 'source.md': '' }, 'raw');
+  mkdirSync(join(vaultPath, 'wiki/dir.md'));
+  const result = await client.call('wiki_backlinks', { path });
+  expect(result.isError).toBe(true);
+  expect((result.content[0] as { text: string }).text).toMatch(message);
+});
+
+it('caps the paging limit and rejects invalid paging values', async () => {
+  for (let i = 0; i < 501; i++) {
+    writeFileSync(join(vaultPath, 'wiki', `${i}.md`), i ? '[[0]]' : '');
+  }
+  const path = 'wiki/0.md';
+  expect((await callJson('wiki_list', {})).pages).toHaveLength(100);
+  expect((await callJson('wiki_list', { limit: 1000 })).pages).toHaveLength(500);
+  expect((await callJson('wiki_backlinks', { path })).backlinks).toHaveLength(100);
+  for (const paging of [{ limit: 0 }, { limit: 1.5 }, { offset: -1 }, { offset: 0.5 }]) {
+    expect((await client.call('wiki_list', paging)).isError).toBe(true);
+    expect((await client.call('wiki_backlinks', { path, ...paging })).isError).toBe(true);
+  }
 });
