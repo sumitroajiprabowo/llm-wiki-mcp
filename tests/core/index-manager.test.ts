@@ -138,9 +138,11 @@ describe('IndexManager', () => {
     });
     expect((await manager.read()).map((e) => [e.path, e.pageType, e.summary])).toEqual([
       ['wiki/arrays-1.md', 'concept', 'A.'],
-      ['', 'concept', ''],
       ['wiki/odd.md', 'constructor', ''],
     ]);
+    expect(readFileSync(join(TEST_DIR, 'index.md'), 'utf-8')).toContain(
+      '- See [[By hand]] for more',
+    );
   });
 
   it.each(['wikilink', 'markdown'] as const)(
@@ -201,9 +203,9 @@ describe('IndexManager', () => {
       }
 
       const content = readFileSync(join(TEST_DIR, 'index.md'), 'utf-8');
-      expect(content).toContain('[web](https://e.com/x)');
-      expect(content).toContain('<!-- path: https://e.com/x -->');
-      expect(content).toContain('[Foo](https://e.com/Foo_(bar)) — parens');
+      expect(content).toContain(
+        '- [web](https://e.com/x)\n- [Foo](https://e.com/Foo_(bar)) — parens\n',
+      );
     },
   );
 
@@ -212,6 +214,8 @@ describe('IndexManager', () => {
     async (url) => {
       writeFileSync(join(TEST_DIR, 'index.md'), `# Wiki Index\n\n- [Odd](${url}) — odd\n`);
       const manager = new IndexManager(TEST_DIR, linkResolver);
+      const odd = expect.objectContaining({ path: url, summary: 'odd' });
+      expect(await manager.read()).toContainEqual(odd);
       await manager.addEntry({
         title: 'One',
         path: 'wiki/one.md',
@@ -219,8 +223,8 @@ describe('IndexManager', () => {
         summary: 'One',
       });
 
-      expect(await manager.read()).toContainEqual(
-        expect.objectContaining({ path: url, summary: 'odd' }),
+      expect(readFileSync(join(TEST_DIR, 'index.md'), 'utf-8')).toContain(
+        `- [Odd](${url}) — odd\n`,
       );
     },
   );

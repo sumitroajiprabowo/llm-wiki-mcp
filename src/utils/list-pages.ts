@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { isInsideWiki } from './safe-path.js';
 
 /** Checks that a symlink leads to an existing file inside the original listing root. */
@@ -8,6 +9,15 @@ function leadsToFile(root: string, path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** When the vault root is the wiki folder, its index and log are not pages. */
+export function isVaultFile(wikiDir: string, path: string): boolean {
+  return (
+    ['index.md', 'log.md'].includes(basename(path).toLowerCase()) &&
+    resolve(dirname(path)) === resolve(wikiDir) &&
+    existsSync(join(wikiDir, '.wiki-schema.yaml'))
+  );
 }
 
 /**
@@ -27,7 +37,7 @@ function listDirectory(root: string, dir: string): string[] {
     if (entry.isDirectory()) {
       return listDirectory(root, `${dir}/${entry.name}`).map((page) => `${entry.name}/${page}`);
     }
-    if (!entry.name.endsWith('.md')) return [];
+    if (!entry.name.endsWith('.md') || isVaultFile(root, `${dir}/${entry.name}`)) return [];
     const isFile =
       entry.isFile() || (entry.isSymbolicLink() && leadsToFile(root, `${dir}/${entry.name}`));
     return isFile ? [entry.name] : [];

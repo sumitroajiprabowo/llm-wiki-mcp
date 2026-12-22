@@ -76,7 +76,7 @@ it('reads by title and by create and search paths when the wiki is the vault roo
   const content = '---\ntitle: Page\n---\nneedle';
   const created = await callJson('wiki_create_page', { title, content });
   const search = await callJson('wiki_search', { query: 'needle' });
-  const hit = search.results.find((r: { path: string }) => r.path.endsWith('/page.md'));
+  const hit = search.results.find((r: { path: string }) => r.path === 'page.md');
   for (const lookup of [{ path: created.path }, { path: hit.path }, { title }]) {
     expect((await callJson('wiki_read_page', lookup)).content).toBe(content);
   }
@@ -147,7 +147,7 @@ it('keeps the source and reports omitted existing pages for large vaults', async
   expect(result.existing_pages.length).toBeGreaterThan(0);
   expect(result.existing_pages_omitted).toBeGreaterThan(0);
   expect(result.existing_pages.length + result.existing_pages_omitted).toBe(4500);
-});
+}, 30_000); // writing and reading 4500 files is slow on Windows
 
 it('truncates large lint lists and reports omitted counts', async () => {
   writeFileSync(join(vaultPath, 'wiki/large.md'), '[[Missing]]\n'.repeat(21000));
