@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.6.0
+
+### Added
+
+- `wiki_edit_page`: replace a text that occurs exactly once, or append, without resending the page
+- `wiki_list` and `wiki_backlinks`, both paged
+- `tags` and `type` filters on `wiki_search`, applied before the result limit
+- Server instructions that tell the model to prefer editing over resending a page
+
+### Behaviour changes
+
+- Search ranks with BM25 over title, tags, headings and body. A whole word counts for more than the same text inside a longer word, so result order and scores differ from 0.5.0
+- Text is matched case-insensitively across scripts, and headings inside code blocks no longer count as headings
+- Search skips a page it cannot read instead of failing
+
 ## 0.5.0
 
 Upgrade every client that shares a vault at the same time: older versions ignore the write lock and remove the `index.md` markers.
