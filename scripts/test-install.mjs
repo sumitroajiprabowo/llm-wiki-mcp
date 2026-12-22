@@ -112,7 +112,7 @@ async function testHttp() {
   const closed = await fetch(url, { method: 'DELETE', headers: session });
   assert.equal(closed.status, 200);
   const afterClose = await post({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, session);
-  assert.equal(afterClose.status, 400);
+  assert.equal(afterClose.status, 404);
 }
 
 const timeout = setTimeout(() => {

@@ -1,5 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import yaml from 'js-yaml';
 import { DEFAULT_SCHEMA, type WikiSchema } from './types.js';
 
@@ -35,7 +35,16 @@ export function loadSchema(vaultPath: string): WikiSchema {
   }
 
   // Page paths are compared as text, so "./wiki/" and "wiki" must look the same
-  const wiki = posix.normalize(parsed.paths?.wiki ?? DEFAULT_SCHEMA.paths.wiki).replace(/\/$/, '');
+  const configuredWiki = parsed.paths?.wiki ?? DEFAULT_SCHEMA.paths.wiki;
+  const wiki = posix.normalize(configuredWiki).replace(/\/$/, '');
+  if (
+    win32.isAbsolute(configuredWiki) ||
+    win32.isAbsolute(wiki) ||
+    wiki.split('/')[0] === '..' ||
+    win32.normalize(wiki).split('\\')[0] === '..'
+  ) {
+    throw new Error('paths.wiki must be a relative path within the vault.');
+  }
 
   // Merge each section independently so partial overrides don't wipe defaults
   return {

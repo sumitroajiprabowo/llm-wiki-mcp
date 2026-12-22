@@ -20,9 +20,14 @@ export function normalizeName(name: string): string {
   return singleLineTitle(name).normalize('NFC').trim().toLowerCase();
 }
 
+/** True for a destination with a URL scheme or a host, which is not a vault path. */
+export function isExternalUrl(url: string): boolean {
+  return /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url);
+}
+
 /** Returns the page a Markdown link points to, or undefined for web links, images, and headings. */
 export function parsePagePath(url: string): string | undefined {
-  if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
+  if (isExternalUrl(url)) return undefined;
 
   // Drop an optional title and heading: `page.md#part "Title"`
   const path = url.replace(/\s+"[^"]*"$/, '').replace(/#.*$/, '');

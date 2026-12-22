@@ -1,7 +1,9 @@
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync, existsSync, lstatSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { DEFAULT_SCHEMA, type WikiSchema } from '../config/types.js';
+import { singleLineTitle } from '../core/link-resolver.js';
+import { localDate } from '../utils/local-date.js';
 
 /** Parameters for initializing a new wiki vault. */
 interface InitInput {
@@ -22,8 +24,12 @@ interface InitOutput {
  * and seeds index.md and log.md. Safe to call on an existing vault -- it
  * will bail out without overwriting if the schema file already exists.
  */
-export async function handleInit(input: InitInput): Promise<InitOutput> {
-  const { path: vaultPath, name, linkStyle } = input;
+export async function handleInit(input: InitInput, configuredVault?: string): Promise<InitOutput> {
+  if (configuredVault !== undefined && resolve(input.path) !== resolve(configuredVault)) {
+    throw new Error('Over HTTP, wiki_init can only initialize the configured vault');
+  }
+  const vaultPath = configuredVault ?? input.path;
+  const { name, linkStyle } = input;
   const schemaPath = join(vaultPath, '.wiki-schema.yaml');
 
   // Idempotency guard: never overwrite an existing vault
@@ -44,6 +50,15 @@ export async function handleInit(input: InitInput): Promise<InitOutput> {
   const created: string[] = [];
 
   const dirs = [schema.paths.raw, schema.paths.assets, schema.paths.wiki];
+
+  // HTTP callers must not redirect scaffold writes through existing or dangling links.
+  if (configuredVault !== undefined) {
+    for (const path of [...dirs, '.wiki-schema.yaml', 'index.md', 'log.md']) {
+      if (lstatSync(join(vaultPath, path), { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new Error(`Cannot initialize through a symlink: ${path}`);
+      }
+    }
+  }
 
   for (const dir of dirs) {
     const absDir = join(vaultPath, dir);
@@ -66,8 +81,7 @@ export async function handleInit(input: InitInput): Promise<InitOutput> {
 
   const logPath = join(vaultPath, 'log.md');
   if (!existsSync(logPath)) {
-    const today = new Date().toISOString().slice(0, 10);
-    const logContent = `# Wiki Log\n\n## [${today}] init | ${schema.name}\nVault initialized.\n`;
+    const logContent = `# Wiki Log\n\n## [${localDate()}] init | ${singleLineTitle(schema.name)}\nVault initialized.\n`;
     writeFileSync(logPath, logContent, 'utf-8');
     created.push('log.md');
   }
