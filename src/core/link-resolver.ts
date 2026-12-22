@@ -3,9 +3,9 @@ import { posix } from 'node:path';
 import type { ParsedLink } from '../config/types.js';
 
 /** Matches `[[Target]]` or `[[Target|Display]]` wikilinks. */
-const WIKILINK_REGEX = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+const WIKILINK_REGEX = /\[\[((?:\[[^[\]]*\]|[^[\]|])+)(?:\|([^\]]+))?\]\]/g;
 /** Matches standard `[text](url)` Markdown links. The text can contain escaped or paired brackets. */
-const MDLINK_REGEX = /\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\)/g;
+const MDLINK_REGEX = /\[((?:\\.|\[[^[\]]*\]|[^[\]\\])+)\]\(([^)]+)\)/g;
 /** Matches files that Obsidian embeds or links to, but that are not wiki pages. */
 const ATTACHMENT_REGEX =
   /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf|mp3|wav|m4a|ogg|flac|mp4|webm|mov|mkv|canvas|base)$/i;
@@ -172,6 +172,11 @@ export class LinkResolver {
         const target = match[1].replace(/\\$/, '');
         if (target.startsWith('#') || ATTACHMENT_REGEX.test(target)) continue;
         links.push({ raw: match[0], target, displayText: match[2] ?? undefined });
+      }
+      // Titles that a wikilink cannot hold are written as Markdown links by `createLink`
+      for (const [raw, text, url] of content.matchAll(MDLINK_REGEX)) {
+        const path = /\\[[\]]|\|/.test(text) ? parsePagePath(url) : undefined;
+        if (path?.endsWith('.md')) links.push({ raw, target: text, path, displayText: undefined });
       }
     } else {
       let match: RegExpExecArray | null;

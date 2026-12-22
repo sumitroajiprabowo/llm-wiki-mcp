@@ -120,11 +120,17 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_update_page` | Update an existing wiki page. Pass the page's `hash` as `expected_hash` to fail if it changed since you read it |
 | `wiki_delete_page` | Delete a wiki page and report broken links. Accepts `expected_hash` as well |
 | `wiki_search` | Search across wiki pages by keyword |
-| `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter. The `scope` option has no effect yet: `recent` runs the same full check as `full` |
+| `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter, stale and missing index entries. The `scope` option has no effect yet: `recent` runs the same full check as `full` |
+| `wiki_page_history` | List saved earlier versions of a page, including a deleted one |
+| `wiki_restore_page` | Restore a saved version and its index entry. The current content is saved first |
+| `wiki_purge_history` | Permanently delete saved versions of one page or of all pages |
+| `wiki_rebuild_index` | Compare `index.md` with the page files. Writes only with `apply: true` |
 
 Creating and updating a page also return its new `hash`. A `warning` in the result means that the page was saved or deleted, but `index.md` or `log.md` could not be updated.
 
 Writes replace files instead of editing them in place, so the folder of a page must be writable. Several servers can share one vault. They take turns writing with the lock file `.llm-wiki/lock`. If a server crashes and leaves the lock behind, writes fail with an error that names the file and its owner. Delete the file once that process is gone.
+
+Before a page is updated, deleted or restored, the server saves it in `.llm-wiki/history`, up to 20 versions per page. Those copies stay on disk after a page is deleted, so run `wiki_purge_history` to remove content for good. Changes made outside the server, for example in an editor, are not recorded.
 
 In `index.md`, the server writes only between the `<!-- llm-wiki:index:start -->` and `<!-- llm-wiki:index:end -->` lines, so you can write anything outside them. On the first write to an index without these lines, it saves a copy as `index.md.bak` and moves the lines it generated into the block. If a marker line is missing or appears twice, writes leave `index.md` as it is until you fix it. Upgrade every client that shares a vault at the same time, because older versions remove the markers. Notes indented under a generated line stay outside the block, apart from their entry; the backup shows where they were.
 
@@ -199,7 +205,7 @@ Some settings are accepted but not applied yet:
 ```
 my-wiki/
   .wiki-schema.yaml    # vault configuration
-  .llm-wiki/           # write lock, ignored by git
+  .llm-wiki/           # write lock and page history, ignored by git
   index.md             # auto-maintained page catalog
   log.md               # append-only operation log
   raw/                 # source documents (articles, PDFs, notes)

@@ -97,13 +97,25 @@ it('marks both unsuccessful results and thrown errors as tools/call errors', asy
   }
 });
 
-it('advertises read-only and destructive annotations on all eight tools', async () => {
+it('advertises read-only and destructive annotations on all twelve tools', async () => {
   const { tools } = await client.request({ method: 'tools/list' });
-  expect(tools).toHaveLength(8);
+  expect(tools).toHaveLength(12);
   for (const { name, annotations } of tools) {
     expect(annotations, name).toMatchObject({
-      readOnlyHint: ['wiki_read_page', 'wiki_search', 'wiki_lint', 'wiki_ingest'].includes(name),
-      destructiveHint: ['wiki_delete_page', 'wiki_update_page'].includes(name),
+      readOnlyHint: [
+        'wiki_read_page',
+        'wiki_search',
+        'wiki_lint',
+        'wiki_ingest',
+        'wiki_page_history',
+      ].includes(name),
+      destructiveHint: [
+        'wiki_delete_page',
+        'wiki_update_page',
+        'wiki_restore_page',
+        'wiki_purge_history',
+        'wiki_rebuild_index',
+      ].includes(name),
     });
   }
 });
@@ -392,4 +404,11 @@ it('checks expected_hash and returns hashes through the tools', async () => {
     expect((result.content[0] as { text: string }).text).toMatch(/read the page again/i);
   }
   expect((await callJson('wiki_read_page', { path })).content).toBe('Second');
+});
+
+it('takes either a path or all: true to purge history', async () => {
+  for (const args of [{}, { path: 'wiki/a.md', all: true }]) {
+    expect((await client.call('wiki_purge_history', args)).isError).toBe(true);
+  }
+  expect((await client.call('wiki_purge_history', { all: true })).isError).toBeFalsy();
 });

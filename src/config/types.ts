@@ -168,3 +168,24 @@ export const DEFAULT_SCHEMA: WikiSchema = {
     prefix: '## [{date}] {operation} | {title}',
   },
 };
+
+/** A saved earlier version of a page. */
+export interface PageVersion {
+  version: number;
+  time: string;
+  /** The operation that replaced this content. */
+  operation: string;
+  /** Title in the index at that time. */
+  title?: string;
+  bytes: number;
+  hash: string;
+}
+
+/** What a rebuild of the index changes, by page path. */
+export interface RebuildResult {
+  applied: boolean;
+  added: string[];
+  updated: string[];
+  removed: string[];
+  unchanged: number;
+}

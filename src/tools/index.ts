@@ -181,6 +181,73 @@ export function registerTools(server: McpServer, services: Services): void {
     (input) => toolResult(handleDeletePage(input, wikiManager)),
   );
 
+  const pagePath = z.string().describe('Path to the page, e.g. wiki/page.md');
+
+  server.registerTool(
+    'wiki_page_history',
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      title: 'Page History',
+      description: 'List saved earlier versions of a page, including a deleted one',
+      inputSchema: z.object({ path: pagePath }),
+    },
+    (input) =>
+      toolResult(
+        wikiManager.pageHistory(input.path).then((versions) => ({ versions })),
+        MAX_OUTPUT_BYTES,
+      ),
+  );
+
+  server.registerTool(
+    'wiki_restore_page',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      title: 'Restore Wiki Page',
+      description:
+        'Restore a saved version of a page. The current content is saved to history first',
+      inputSchema: z.object({
+        path: pagePath,
+        version: z.number().int().positive().describe('Version number from wiki_page_history'),
+        expected_hash: expectedHash,
+      }),
+    },
+    (input) => toolResult(wikiManager.restorePage(input.path, input.version, input.expected_hash)),
+  );
+
+  server.registerTool(
+    'wiki_purge_history',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      title: 'Purge Page History',
+      description:
+        'Permanently delete saved versions, for one page (path) or for every page (all: true)',
+      inputSchema: z.object({
+        path: pagePath.optional(),
+        all: z.literal(true).optional().describe('Delete the history of every page'),
+      }),
+    },
+    (input) =>
+      toolResult(
+        (input.path === undefined) === (input.all === undefined)
+          ? Promise.reject(new Error('Give either path or all: true'))
+          : wikiManager.purgeHistory(input.path),
+      ),
+  );
+
+  server.registerTool(
+    'wiki_rebuild_index',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      title: 'Rebuild Index',
+      description:
+        'Compare index.md with the page files and report what would change. Writes only with apply: true',
+      inputSchema: z.object({
+        apply: z.boolean().optional().describe('Write the changes to index.md'),
+      }),
+    },
+    (input) => toolResult(wikiManager.rebuildIndex(input.apply), MAX_OUTPUT_BYTES),
+  );
+
   server.registerTool(
     'wiki_search',
     {
@@ -203,7 +270,7 @@ export function registerTools(server: McpServer, services: Services): void {
       annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Lint Wiki',
       description:
-        'Health-check the wiki: find orphan pages, broken links, missing frontmatter, stale index entries',
+        'Health-check the wiki: find orphan pages, broken links, missing frontmatter, stale index entries, unindexed pages',
       inputSchema: z.object({
         scope: z.enum(['full', 'recent']).optional().describe('Scan scope: full or recent'),
       }),
