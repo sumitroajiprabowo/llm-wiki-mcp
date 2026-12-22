@@ -1,8 +1,10 @@
+import type { DeleteResult } from '../config/types.js';
 import type { WikiManager } from '../core/wiki-manager.js';
 
 /** Parameters for deleting an existing wiki page. */
 interface DeletePageInput {
   path: string;
+  expected_hash?: string;
 }
 
 /**
@@ -12,6 +14,6 @@ interface DeletePageInput {
 export async function handleDeletePage(
   input: DeletePageInput,
   wikiManager: WikiManager,
-): Promise<{ success: boolean; message: string; brokenLinks: string[] }> {
-  return wikiManager.deletePage(input.path);
+): Promise<DeleteResult> {
+  return wikiManager.deletePage(input.path, input.expected_hash);
 }

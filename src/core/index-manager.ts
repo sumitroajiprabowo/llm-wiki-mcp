@@ -1,6 +1,8 @@
 // src/core/index-manager.ts
-import { constants, copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { constants, copyFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { atomicWrite } from '../utils/atomic-write.js';
+import { withVaultLock } from '../utils/vault-lock.js';
 import type { IndexEntry } from '../config/types.js';
 import {
   isExternalUrl,
@@ -47,7 +49,7 @@ export class IndexManager {
   private indexPath: string;
 
   constructor(
-    vaultPath: string,
+    private vaultPath: string,
     private linkResolver: LinkResolver,
   ) {
     this.indexPath = join(vaultPath, 'index.md');
@@ -55,9 +57,11 @@ export class IndexManager {
 
   /** Appends a new entry to the index and persists the file. */
   async addEntry(entry: IndexEntry): Promise<void> {
-    const stored = this.load();
-    stored.entries.push(entry);
-    this.save(stored);
+    return withVaultLock(this.vaultPath, async () => {
+      const stored = this.load();
+      stored.entries.push(entry);
+      return this.save(stored);
+    });
   }
 
   /** Replaces the fields given for the entry with this path, or adds it if it is missing. */
@@ -66,21 +70,25 @@ export class IndexManager {
     changes: Partial<IndexEntry>,
     defaults: Omit<IndexEntry, 'path'>,
   ): Promise<void> {
-    const stored = this.load();
-    const position = stored.entries.findIndex((e) => e.path === path);
-    if (position === -1) {
-      stored.entries.push({ ...defaults, ...changes, path });
-    } else {
-      stored.entries[position] = { ...stored.entries[position], ...changes };
-    }
-    this.save(stored);
+    return withVaultLock(this.vaultPath, async () => {
+      const stored = this.load();
+      const position = stored.entries.findIndex((e) => e.path === path);
+      if (position === -1) {
+        stored.entries.push({ ...defaults, ...changes, path });
+      } else {
+        stored.entries[position] = { ...stored.entries[position], ...changes };
+      }
+      return this.save(stored);
+    });
   }
 
   /** Removes the entry whose path matches and persists the updated index. */
   async removeEntry(path: string): Promise<void> {
-    const stored = this.load();
-    stored.entries = stored.entries.filter((e) => e.path !== path);
-    this.save(stored);
+    return withVaultLock(this.vaultPath, async () => {
+      const stored = this.load();
+      stored.entries = stored.entries.filter((e) => e.path !== path);
+      return this.save(stored);
+    });
   }
 
   /** Returns all index entries by parsing the current index file from disk. */
@@ -90,7 +98,9 @@ export class IndexManager {
 
   /** Replaces the entire index with the given entries (used during full rebuilds). */
   async rebuild(entries: IndexEntry[]): Promise<void> {
-    this.save({ entries });
+    return withVaultLock(this.vaultPath, async () => {
+      return this.save({ entries });
+    });
   }
 
   /**
@@ -160,7 +170,7 @@ export class IndexManager {
   }
 
   /** Serializes entries to Markdown grouped by category and writes the index file. */
-  private save(stored: StoredIndex): void {
+  private save(stored: StoredIndex): Promise<void> {
     const grouped: Record<string, IndexEntry[]> = Object.create(null);
 
     for (const entry of stored.entries) {
@@ -205,6 +215,6 @@ export class IndexManager {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
       }
     }
-    writeFileSync(this.indexPath, content, 'utf-8');
+    return atomicWrite(this.indexPath, content);
   }
 }

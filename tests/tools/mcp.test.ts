@@ -377,3 +377,19 @@ it('follows a link from raw to a visible file elsewhere in the vault', async () 
   expect(visibleFile(vaultPath, 'raw/s.md', DEFAULT_SCHEMA.paths)).toContain('s.md');
   expect(() => visibleFile(vaultPath, 'raw/env.md', DEFAULT_SCHEMA.paths)).toThrow(/hidden/);
 });
+
+it('checks expected_hash and returns hashes through the tools', async () => {
+  const { path, hash } = await callJson('wiki_create_page', { title: 'Hash', content: 'First' });
+  expect(await callJson('wiki_read_page', { path })).toMatchObject({ hash });
+  await callJson('wiki_update_page', { path, content: 'Second', expected_hash: hash });
+
+  for (const [tool, args] of [
+    ['wiki_update_page', { path, content: 'Third', expected_hash: hash }],
+    ['wiki_delete_page', { path, expected_hash: hash }],
+  ] as const) {
+    const result = await client.call(tool, args);
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toMatch(/read the page again/i);
+  }
+  expect((await callJson('wiki_read_page', { path })).content).toBe('Second');
+});
