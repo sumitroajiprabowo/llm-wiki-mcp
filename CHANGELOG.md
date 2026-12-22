@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.4.3
+
+### Security
+
+- Confine reading, writing and ingesting to visible files inside the vault, including targets of symlinks
+- Limit frontmatter expansion, tool output, HTTP request bodies and idle HTTP sessions
+- Reject a `paths.wiki` that is absolute or leaves the vault
+- Keep log entries on one line
+
+### Fixes
+
+- Search frontmatter tags, and rank title and tag matches above body matches
+- Check type, title and path before anything is written
+- Resolve index titles in lint and backlinks, and keep `C++` from resolving to `C`
+- Keep web links in `index.md`, and back it up once before it is first rewritten
+- Use local dates in the log
+- Report failures as tool errors, and reject unknown CLI options
+
+### Behaviour changes
+
+- `wiki_read_page` reads pages in the wiki folder only, so it no longer returns `index.md` or files in `raw/`
+- Search scores are no longer between 0 and 1
+- A boolean `title` or `type` in frontmatter is refused on update; quote it
+- `max_results` is capped at 100
+- HTTP request bodies are limited to 1 MiB, and an ended HTTP session answers 404
+- Unknown command line options are an error
+
 ## 0.4.2
 
 ### Fixes
