@@ -40,12 +40,12 @@ export function parsePagePath(url: string): string | undefined {
   }
 }
 
-/** Removes fenced code blocks and inline code that looks like a link, such as `[[ -f file ]]`. */
-function removeCode(content: string): string {
+/** Returns the lines outside fenced code blocks. An unclosed fence runs to the end. */
+export function linesOutsideFences(content: string): string[] {
   let fence = '';
-  const text = content.split(/\r?\n/).filter((line) => {
+  return content.split(/\r?\n/).filter((line) => {
     // A fence can be inside a quote or start a list item
-    const [, marker, rest] = line.match(/^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})(.*)$/) ?? [];
+    const [, marker, rest] = line.match(/^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})(.*)/) ?? [];
     if (fence) {
       if (marker?.startsWith(fence) && !rest.trim()) fence = '';
       return false;
@@ -53,9 +53,12 @@ function removeCode(content: string): string {
     if (marker && !(marker[0] === '`' && rest.includes('`'))) fence = marker;
     return !fence;
   });
+}
 
+/** Removes fenced code blocks and inline code that looks like a link, such as `[[ -f file ]]`. */
+function removeCode(content: string): string {
   // Inline code ends at the same number of backticks, within one paragraph
-  return text
+  return linesOutsideFences(content)
     .join('\n')
     .replace(/(?<!`)(`+)(?!`)(?:(?!\n\s*\n)[^])*?(?<!`)\1(?!`)/g, (code) =>
       code.includes('[') ? '' : code,

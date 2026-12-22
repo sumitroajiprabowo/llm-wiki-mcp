@@ -10,7 +10,7 @@ import { handleReadPage, MAX_OUTPUT_BYTES } from './read-page.js';
 import { handleUpdatePage } from './update-page.js';
 import { handleDeletePage } from './delete-page.js';
 import { handleIngest } from './ingest.js';
-import { handleSearch, maxResultsSchema } from './search.js';
+import { filterSchema, handleSearch, maxResultsSchema } from './search.js';
 import { handleLint } from './lint.js';
 
 const expectedHash = z
@@ -272,12 +272,19 @@ export function registerTools(server: McpServer, services: Services): void {
     {
       annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Search Wiki',
-      description: 'Search across wiki pages by keyword',
+      description: 'Search across wiki pages by keyword, optionally filtered by tags and type',
       inputSchema: z.object({
         query: z.string().describe('Search query'),
         max_results: maxResultsSchema
           .optional()
           .describe('Maximum results to return (default: 10, capped at 100)'),
+        tags: z
+          .array(filterSchema)
+          .optional()
+          .describe('Only return pages that have all of these tags, ignoring case'),
+        type: filterSchema
+          .optional()
+          .describe('Only return pages with this frontmatter type, ignoring case, e.g. concept'),
       }),
     },
     (input) => toolResult(handleSearch(input, searchProvider, vaultPath, schema.paths.wiki)),

@@ -163,6 +163,22 @@ it.each([-1, 0, 1.5])(
   },
 );
 
+it('filters wiki_search by tags and type', async () => {
+  writeFileSync(join(vaultPath, 'wiki', 'a.md'), '---\ntype: concept\ntags: [isp]\n---\nneedle');
+  writeFileSync(join(vaultPath, 'wiki', 'b.md'), '---\ntype: source\ntags: [isp]\n---\nneedle');
+  const query = { query: 'needle', tags: [' ISP '], type: 'Source' };
+  const { results } = await callJson('wiki_search', query);
+  expect(results.map((r: { path: string }) => r.path)).toEqual(['wiki/b.md']);
+});
+
+it.each([{ tags: 'isp' }, { tags: [1] }, { tags: [' '] }, { type: '' }, { type: 1 }])(
+  'rejects invalid wiki_search filters %o',
+  async (filters) => {
+    const result = await client.call('wiki_search', { query: 'needle', ...filters });
+    expect(result.isError).toBe(true);
+  },
+);
+
 it.each([
   ['wiki_read_page', { path: 'wiki/large.md' }],
   ['wiki_ingest', { source_path: 'wiki/large.md' }],

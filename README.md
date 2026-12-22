@@ -119,7 +119,7 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_read_page` | Read a wiki page by title or path. The result includes a `hash` of the file |
 | `wiki_update_page` | Update an existing wiki page. Pass the page's `hash` as `expected_hash` to fail if it changed since you read it |
 | `wiki_delete_page` | Delete a wiki page and report broken links. Accepts `expected_hash` as well |
-| `wiki_search` | Search across wiki pages by keyword |
+| `wiki_search` | Search across wiki pages by keyword. `tags` (a page must have all of them) and `type` narrow the results |
 | `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter and required fields, stale and missing index entries |
 | `wiki_page_history` | List saved earlier versions of a page, including a deleted one |
 | `wiki_restore_page` | Restore a saved version and its index entry. The current content is saved first |
@@ -163,7 +163,9 @@ Only requests for `localhost` are accepted. Behind a reverse proxy, add its host
 llm-wiki-mcp supports two search backends:
 
 - **qmd** (optional) -- if [qmd](https://github.com/tobi/qmd) is on PATH, llm-wiki-mcp uses it for ranked keyword search. Add your wiki once with `qmd collection add /path/to/vault/wiki --name my-wiki`, and run `qmd update` to index new pages. Simple search results are merged in by rank, so pages that qmd has not indexed yet are found too.
-- **Simple** (default fallback) -- case-insensitive substring search across page titles, tags, and content. No external dependencies.
+- **Simple** (default fallback) -- ranks whole-word matches with BM25: rare words count more, and a match in the title counts most, then tags, headings and body text. Words that contain the search term are found too, but rank below whole-word matches, so `radius` also finds `freeradius`. No external dependencies.
+
+With both backends, `wiki_search` can filter by frontmatter: `tags` returns only pages that have all the given tags, and `type` only pages of that type. Both ignore case and apply before `max_results`.
 
 ## Configuration
 

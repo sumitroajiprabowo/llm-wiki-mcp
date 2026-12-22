@@ -72,6 +72,24 @@ describe('QmdProvider', () => {
     expect(results.map((r) => r.path)).toEqual(['topics/page.md']);
   });
 
+  it('filters by tags and type, and finds matches far down in the qmd results', async () => {
+    writeFileSync(join(WIKI_DIR, 'match.md'), '---\ntype: Concept\ntags: [ISP]\n---\nOther.');
+    writeFileSync(join(WIKI_DIR, 'broken.md'), '---\ntags: [isp\n---\nSoftmax.');
+    const files = ['./broken.md', ...Array<string>(500).fill('./topics/page.md'), './match.md'];
+    // Like qmd, return no more results than the given limit
+    const provider = new QmdProvider(async (args) => {
+      const limit = Number(args[args.indexOf('-n') + 1]);
+      return JSON.stringify(files.slice(0, limit).map((file) => ({ file })));
+    });
+    const search = async (filters: { tags?: string[]; type?: string }) =>
+      (await provider.search('softmax', { ...options, maxResults: 1, ...filters })).map(
+        (r) => r.path,
+      );
+    expect(await search({ tags: ['isp'] })).toEqual(['match.md']);
+    expect(await search({ type: 'concept' })).toEqual(['match.md']);
+    expect(await search({ tags: ['isp'], type: 'source' })).toEqual([]);
+  });
+
   it('passes the query as one argument, even when it looks like an option', async () => {
     let args: string[] = [];
     const provider = new QmdProvider(async (a) => {

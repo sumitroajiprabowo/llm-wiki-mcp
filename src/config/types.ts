@@ -86,6 +86,10 @@ export interface SearchOptions {
   maxResults: number;
   /** Absolute path to the wiki directory to search within. */
   wikiDir: string;
+  /** Only return pages that have all of these tags, ignoring case. */
+  tags?: string[];
+  /** Only return pages of this type, ignoring case. */
+  type?: string;
 }
 
 /** Represents a wiki page read from disk, including its parsed frontmatter. */
