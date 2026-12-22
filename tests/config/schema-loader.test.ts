@@ -37,6 +37,19 @@ paths:
     expect(schema.pageTypes).toEqual(DEFAULT_SCHEMA.pageTypes);
   });
 
+  it.each(['/', '/tmp/wiki', './C:/wiki', 'C:\\wiki', '..', 'a/../../wiki', '..\\wiki'])(
+    'rejects an absolute or escaping paths.wiki of %j',
+    (wiki) => {
+      writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), JSON.stringify({ paths: { wiki } }));
+      expect(() => loadSchema(TEST_DIR)).toThrow(/paths\.wiki.*relative.*vault/i);
+    },
+  );
+
+  it.each(['.', 'notes/..'])('allows the vault root as paths.wiki (%s)', (wiki) => {
+    writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), JSON.stringify({ paths: { wiki } }));
+    expect(loadSchema(TEST_DIR).paths.wiki).toBe('.');
+  });
+
   it('throws on invalid linkStyle', () => {
     writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), 'linkStyle: "invalid"');
     expect(() => loadSchema(TEST_DIR)).toThrow();

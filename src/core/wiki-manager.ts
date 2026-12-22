@@ -15,16 +15,10 @@ import type { LogManager } from './log-manager.js';
 import { isInsideWiki, safePath } from '../utils/safe-path.js';
 import { listPages } from '../utils/list-pages.js';
 import { parseNewPage, parsePage } from '../utils/parse-page.js';
+import { localDate } from '../utils/local-date.js';
 
 /** Characters that break index entries or are not allowed in Windows file names. */
 const INVALID_PATH_CHARS = /[<>:"|?*\\]|\p{Cc}/u;
-
-function localDate(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 /** Compares titles, ignoring case, surrounding whitespace, and how accents are encoded. */
 function isSameTitle(a: string | undefined, b: string): boolean {

@@ -7,6 +7,9 @@ import { createServer } from './server.js';
 import { handleInit } from './tools/init.js';
 import { VERSION } from './version.js';
 
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+const MAX_BODY_BYTES = 1024 * 1024;
+
 /** Multi-line help text printed when the user passes --help. */
 const HELP = `llm-wiki-mcp v${VERSION}
 MCP server for building and maintaining LLM-powered knowledge wikis.
@@ -52,8 +55,7 @@ async function main() {
       version: { type: 'boolean' },
     },
     allowPositionals: true,
-    // Allow unknown flags so forward-compat flags don't crash the CLI
-    strict: false,
+    strict: true,
   });
 
   if (values.help) {
@@ -112,8 +114,27 @@ async function main() {
     const isAllowedHost = hostHeaderValidation(allowedHosts);
     const isAllowedOrigin = originValidation(allowedHosts);
 
-    // Map of active session IDs to their transports for request routing
-    const transports: Record<string, InstanceType<typeof NodeStreamableHTTPServerTransport>> = {};
+    interface Session {
+      transport: InstanceType<typeof NodeStreamableHTTPServerTransport>;
+      active: number;
+      timer?: NodeJS.Timeout;
+    }
+    const sessions = new Map<string, Session>();
+
+    // The response remains open for the lifetime of an SSE stream, even if
+    // handleRequest has already returned. 'close' also covers disconnects.
+    function trackRequest(id: string, session: Session, res: ServerResponse) {
+      clearTimeout(session.timer);
+      session.active++;
+      res.once('close', () => {
+        session.active--;
+        if (session.active || !sessions.has(id)) return;
+        session.timer = setTimeout(() => {
+          sessions.delete(id);
+          session.transport.close().catch((err) => console.error('Session close failed:', err));
+        }, SESSION_IDLE_MS).unref();
+      });
+    }
 
     const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       // These checks answer the request themselves when they reject it
@@ -126,11 +147,27 @@ async function main() {
         return;
       }
 
+      const sessionId = req.headers['mcp-session-id'] as string | undefined;
+      const session = sessionId ? sessions.get(sessionId) : undefined;
+      if (sessionId && session) trackRequest(sessionId, session, res);
+
       if (req.method === 'POST') {
+        const tooLarge = () => {
+          sendError(res, 413, -32000, 'Request body exceeds the 1 MiB limit');
+          // Let the iterator detach its readable listener before draining.
+          setImmediate(() => req.resume());
+        };
+        if (Number(req.headers['content-length']) > MAX_BODY_BYTES) return tooLarge();
+
         const chunks: Buffer[] = [];
-        for await (const chunk of req) {
+        let bytes = 0;
+        // A chunked request has no Content-Length. Keep the socket open to send the 413.
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          bytes += chunk.length;
+          if (bytes > MAX_BODY_BYTES) break;
           chunks.push(chunk as Buffer);
         }
+        if (bytes > MAX_BODY_BYTES) return tooLarge();
         let body: unknown;
         try {
           body = JSON.parse(Buffer.concat(chunks).toString());
@@ -139,11 +176,9 @@ async function main() {
           return;
         }
 
-        const sessionId = req.headers['mcp-session-id'] as string | undefined;
-
-        // Route to an existing session if the header matches
-        if (sessionId && transports[sessionId]) {
-          await transports[sessionId].handleRequest(req, res, body);
+        // DELETE may have closed this session while its body was uploading.
+        if (sessionId && session && sessions.has(sessionId)) {
+          await session.transport.handleRequest(req, res, body);
           return;
         }
 
@@ -152,14 +187,17 @@ async function main() {
           const transport = new NodeStreamableHTTPServerTransport({
             sessionIdGenerator: () => randomUUID(),
             onsessioninitialized: (id: string) => {
-              transports[id] = transport;
+              const session = { transport, active: 0 };
+              sessions.set(id, session);
+              trackRequest(id, session, res);
             },
           });
 
           // Clean up the session map when the client disconnects
           transport.onclose = () => {
             if (transport.sessionId) {
-              delete transports[transport.sessionId];
+              clearTimeout(sessions.get(transport.sessionId)?.timer);
+              sessions.delete(transport.sessionId);
             }
           };
 
@@ -169,14 +207,14 @@ async function main() {
           return;
         }
 
-        sendError(res, 400, -32000, 'Invalid session');
+        // 404 tells an MCP client that its session ended and it must initialize again
+        sendError(res, sessionId ? 404 : 400, -32000, 'Invalid session');
       } else if (req.method === 'GET' || req.method === 'DELETE') {
         // GET opens an SSE stream on an existing session, DELETE closes the session
-        const sessionId = req.headers['mcp-session-id'] as string;
-        if (sessionId && transports[sessionId]) {
-          await transports[sessionId].handleRequest(req, res);
+        if (session) {
+          await session.transport.handleRequest(req, res);
         } else {
-          res.writeHead(400);
+          res.writeHead(sessionId ? 404 : 400);
           res.end('Invalid session');
         }
       } else {

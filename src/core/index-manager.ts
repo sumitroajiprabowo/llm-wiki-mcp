@@ -2,7 +2,12 @@
 import { constants, copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { IndexEntry } from '../config/types.js';
-import { parsePagePath, singleLineTitle, type LinkResolver } from './link-resolver.js';
+import {
+  isExternalUrl,
+  parsePagePath,
+  singleLineTitle,
+  type LinkResolver,
+} from './link-resolver.js';
 
 /** Markdown header written at the top of the generated index file. */
 const INDEX_HEADER = '# Wiki Index\n';
@@ -103,9 +108,10 @@ export class IndexManager {
     // Format: - <link> — <summary> <!-- path: <path> --> <!-- type: <type> -->
     // The type comment is only written for custom page types.
     const entryRegex =
-      /^[-*+] (?:\[\[((?:\[[^\]]*\]|[^[\]|])+)(?:\|[^\]]+)?\]\]|\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\))/;
+      /^[-*+] (?:\[\[((?:\[[^\]]*\]|[^[\]|])+)(?:\|[^\]]+)?\]\]|\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(((?:[^()]|\((?:[^()]|\([^()]*\))*\)|\()+)\))/;
     // Used for lines that were written by hand
-    const linkRegex = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]|\[([^\]]+)\]\(([^)]+)\)/;
+    const linkRegex =
+      /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]|\[([^\]]+)\]\(((?:[^()]|\((?:[^()]|\([^()]*\))*\)|\()+)\)/;
     const typeRegex = /\s*<!--\s*type:\s*([^>]+?)\s*-->\s*$/;
     const pathRegex = /\s*<!--\s*path:\s*([^>]+?)\s*-->\s*$/;
 
@@ -140,7 +146,11 @@ export class IndexManager {
       const pagePath = path ?? (mdPath && parsePagePath(mdPath));
       entries.push({
         title: wikiTitle ?? mdTitle.replace(/\\([[\]\\])/g, '$1'),
-        path: pagePath ? posix.normalize(pagePath) : (mdPath ?? ''),
+        // Normalizing would turn `https://` into `https:/`
+        path:
+          pagePath && !isExternalUrl(pagePath)
+            ? posix.normalize(pagePath)
+            : (pagePath ?? mdPath ?? ''),
         pageType: type ?? currentType,
         summary: rest.split(' — ').slice(1).join(' — ').trim(),
       });
@@ -176,7 +186,10 @@ export class IndexManager {
       for (const entry of entries) {
         // An entry is one line, so a title must not contain line breaks
         const title = singleLineTitle(entry.title);
-        const link = this.linkResolver.createLink(title, undefined, entry.path);
+        // A web link stays a Markdown link, because a wikilink would lose its address
+        const link = isExternalUrl(entry.path)
+          ? `[${title.replace(/[[\]\\]/g, '\\$&')}](${entry.path})`
+          : this.linkResolver.createLink(title, undefined, entry.path);
         const type = cleanType(entry.pageType);
         const typeComment =
           Object.hasOwn(CATEGORY_MAP, type) || type === 'other' ? '' : ` <!-- type: ${type} -->`;

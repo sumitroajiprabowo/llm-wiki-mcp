@@ -1,7 +1,8 @@
+import { isUtf8 } from 'node:buffer';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WikiSchema } from '../config/types.js';
-import { safePath } from '../utils/safe-path.js';
+import { visibleFile } from './read-page.js';
 import { listPages } from '../utils/list-pages.js';
 
 /** Parameters for ingesting a raw source document. */
@@ -32,14 +33,18 @@ export async function handleIngest(
   vaultPath: string,
   schema: WikiSchema,
 ): Promise<IngestOutput> {
-  // safePath prevents path-traversal attacks (e.g. "../../etc/passwd")
-  const absPath = safePath(vaultPath, input.source_path);
+  const absPath = visibleFile(vaultPath, input.source_path, schema.paths);
 
   if (!existsSync(absPath)) {
     throw new Error(`Source not found: ${input.source_path}`);
   }
 
-  const content = readFileSync(absPath, 'utf-8');
+  const data = readFileSync(absPath);
+  if (!isUtf8(data)) throw new Error('Source is not valid UTF-8 text.');
+  if (data.includes(0)) {
+    throw new Error('Cannot ingest a binary source. Expected UTF-8 text without NUL bytes.');
+  }
+  const content = data.toString('utf-8');
 
   // Collect existing wiki pages so the LLM can avoid creating duplicates
   const wikiDir = join(vaultPath, schema.paths.wiki);

@@ -6,11 +6,11 @@ import type { WikiSchema } from '../config/types.js';
 import type { SearchProvider } from '../search/search-provider.js';
 import { handleInit } from './init.js';
 import { handleCreatePage } from './create-page.js';
-import { handleReadPage } from './read-page.js';
+import { handleReadPage, MAX_OUTPUT_BYTES } from './read-page.js';
 import { handleUpdatePage } from './update-page.js';
 import { handleDeletePage } from './delete-page.js';
 import { handleIngest } from './ingest.js';
-import { handleSearch } from './search.js';
+import { handleSearch, maxResultsSchema } from './search.js';
 import { handleLint } from './lint.js';
 
 /** Core dependencies injected into every tool handler. */
@@ -20,6 +20,53 @@ interface Services {
   searchProvider: SearchProvider;
   schema: WikiSchema;
   vaultPath: string;
+}
+
+// Keep short lists intact where possible. Measure the serialized JSON so
+// escaping, multibyte names and the omitted counts all fit the same budget.
+function serializeResult(result: object, maxBytes: number): string {
+  const full = JSON.stringify(result, null, 2);
+  if (Buffer.byteLength(full) <= maxBytes) return full;
+
+  const lists = Object.entries(result).filter(([, value]) => Array.isArray(value));
+  let low = 0;
+  let high = Math.max(0, ...lists.map(([, list]) => list.length));
+  let best = full;
+  while (low <= high) {
+    const limit = Math.floor((low + high) / 2);
+    const output: Record<string, unknown> = { ...result };
+    for (const [key, list] of lists) {
+      if (list.length <= limit) continue;
+      output[key] = list.slice(0, limit);
+      output[`${key}_omitted`] = list.length - limit;
+    }
+    const text = JSON.stringify(output, null, 2);
+    if (Buffer.byteLength(text) <= maxBytes) {
+      best = text;
+      low = limit + 1;
+    } else {
+      high = limit - 1;
+    }
+  }
+  return best;
+}
+
+async function toolResult(operation: Promise<object>, maxBytes = Infinity) {
+  let text: string;
+  let isError: boolean;
+  try {
+    const result = await operation;
+    text = serializeResult(result, maxBytes);
+    isError = 'success' in result && result.success === false;
+  } catch (err) {
+    text = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    isError = true;
+  }
+  if (Buffer.byteLength(text) > maxBytes) {
+    text = `Error: Tool output exceeds the ${maxBytes} byte limit.`;
+    isError = true;
+  }
+  return { content: [{ type: 'text' as const, text }], isError };
 }
 
 /**
@@ -32,6 +79,7 @@ export function registerTools(server: McpServer, services: Services): void {
   server.registerTool(
     'wiki_init',
     {
+      annotations: { readOnlyHint: false, destructiveHint: false },
       title: 'Initialize Wiki Vault',
       description: 'Create a new wiki vault with folder structure and default config',
       inputSchema: z.object({
@@ -40,15 +88,13 @@ export function registerTools(server: McpServer, services: Services): void {
         linkStyle: z.enum(['wikilink', 'markdown']).optional().describe('Link format'),
       }),
     },
-    async ({ path, name, linkStyle }) => {
-      const result = await handleInit({ path, name, linkStyle });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input, context) => toolResult(handleInit(input, context.http ? vaultPath : undefined)),
   );
 
   server.registerTool(
     'wiki_ingest',
     {
+      annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Ingest Source',
       description:
         'Read a raw source document and return its content with context for wiki processing',
@@ -58,15 +104,13 @@ export function registerTools(server: McpServer, services: Services): void {
           .describe('Path to source file relative to vault root, e.g. raw/article.md'),
       }),
     },
-    async ({ source_path }) => {
-      const result = await handleIngest({ source_path }, vaultPath, schema);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input) => toolResult(handleIngest(input, vaultPath, schema), MAX_OUTPUT_BYTES),
   );
 
   server.registerTool(
     'wiki_create_page',
     {
+      annotations: { readOnlyHint: false, destructiveHint: false },
       title: 'Create Wiki Page',
       description:
         'Create a new wiki page with title, content (including frontmatter), and optional page type and path',
@@ -85,15 +129,13 @@ export function registerTools(server: McpServer, services: Services): void {
           ),
       }),
     },
-    async ({ title, content, pageType, path }) => {
-      const result = await handleCreatePage({ title, content, pageType, path }, wikiManager);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input) => toolResult(handleCreatePage(input, wikiManager)),
   );
 
   server.registerTool(
     'wiki_read_page',
     {
+      annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Read Wiki Page',
       description: 'Read a wiki page by title or path',
       inputSchema: z.object({
@@ -101,22 +143,14 @@ export function registerTools(server: McpServer, services: Services): void {
         path: z.string().optional().describe('Direct path to the page, e.g. wiki/page.md'),
       }),
     },
-    async ({ title, path }) => {
-      try {
-        const result = await handleReadPage({ title, path }, wikiManager);
-        return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-      } catch (err) {
-        return {
-          content: [{ type: 'text' as const, text: `Error: ${(err as Error).message}` }],
-          isError: true,
-        };
-      }
-    },
+    (input) =>
+      toolResult(handleReadPage(input, wikiManager, vaultPath, schema.paths), MAX_OUTPUT_BYTES),
   );
 
   server.registerTool(
     'wiki_update_page',
     {
+      annotations: { readOnlyHint: false, destructiveHint: true },
       title: 'Update Wiki Page',
       description: 'Update an existing wiki page with new content',
       inputSchema: z.object({
@@ -124,51 +158,42 @@ export function registerTools(server: McpServer, services: Services): void {
         content: z.string().describe('Full new markdown content including frontmatter'),
       }),
     },
-    async ({ path, content }) => {
-      const result = await handleUpdatePage({ path, content }, wikiManager);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input) => toolResult(handleUpdatePage(input, wikiManager)),
   );
 
   server.registerTool(
     'wiki_delete_page',
     {
+      annotations: { readOnlyHint: false, destructiveHint: true },
       title: 'Delete Wiki Page',
       description: 'Delete a wiki page and report any broken links',
       inputSchema: z.object({
         path: z.string().describe('Path to the page to delete, e.g. wiki/page.md'),
       }),
     },
-    async ({ path }) => {
-      const result = await handleDeletePage({ path }, wikiManager);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input) => toolResult(handleDeletePage(input, wikiManager)),
   );
 
   server.registerTool(
     'wiki_search',
     {
+      annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Search Wiki',
       description: 'Search across wiki pages by keyword',
       inputSchema: z.object({
         query: z.string().describe('Search query'),
-        max_results: z.number().optional().describe('Maximum results to return (default: 10)'),
+        max_results: maxResultsSchema
+          .optional()
+          .describe('Maximum results to return (default: 10, capped at 100)'),
       }),
     },
-    async ({ query, max_results }) => {
-      const result = await handleSearch(
-        { query, max_results },
-        searchProvider,
-        vaultPath,
-        schema.paths.wiki,
-      );
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input) => toolResult(handleSearch(input, searchProvider, vaultPath, schema.paths.wiki)),
   );
 
   server.registerTool(
     'wiki_lint',
     {
+      annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Lint Wiki',
       description:
         'Health-check the wiki: find orphan pages, broken links, missing frontmatter, stale index entries',
@@ -176,9 +201,6 @@ export function registerTools(server: McpServer, services: Services): void {
         scope: z.enum(['full', 'recent']).optional().describe('Scan scope: full or recent'),
       }),
     },
-    async ({ scope }) => {
-      const result = await handleLint({ scope }, vaultPath, schema, linkResolver);
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
-    },
+    (input) => toolResult(handleLint(input, vaultPath, schema, linkResolver), MAX_OUTPUT_BYTES),
   );
 }

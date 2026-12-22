@@ -182,4 +182,46 @@ describe('IndexManager', () => {
     });
     expect((await manager.read()).map((e) => e.title)).toEqual(['A B']);
   });
+
+  it.each(['wikilink', 'markdown'] as const)(
+    'keeps hand-written web links across rewrites (%s)',
+    async (linkStyle) => {
+      writeFileSync(
+        join(TEST_DIR, 'index.md'),
+        '# Wiki Index\n\n- [web](https://e.com/x)\n- [Foo](https://e.com/Foo_(bar)) — parens\n',
+      );
+      const manager = new IndexManager(TEST_DIR, new LinkResolver(linkStyle, 'wiki'));
+      for (const title of ['One', 'Two']) {
+        await manager.addEntry({
+          title,
+          path: `wiki/${title}.md`,
+          pageType: 'concept',
+          summary: title,
+        });
+      }
+
+      const content = readFileSync(join(TEST_DIR, 'index.md'), 'utf-8');
+      expect(content).toContain('[web](https://e.com/x)');
+      expect(content).toContain('<!-- path: https://e.com/x -->');
+      expect(content).toContain('[Foo](https://e.com/Foo_(bar)) — parens');
+    },
+  );
+
+  it.each(['https://e.com/a_(b_(c))', 'https://e.com/a(b', 'wiki/a(b.md'])(
+    'keeps an entry whose address has unusual parentheses: %s',
+    async (url) => {
+      writeFileSync(join(TEST_DIR, 'index.md'), `# Wiki Index\n\n- [Odd](${url}) — odd\n`);
+      const manager = new IndexManager(TEST_DIR, linkResolver);
+      await manager.addEntry({
+        title: 'One',
+        path: 'wiki/one.md',
+        pageType: 'concept',
+        summary: 'One',
+      });
+
+      expect(await manager.read()).toContainEqual(
+        expect.objectContaining({ path: url, summary: 'odd' }),
+      );
+    },
+  );
 });

@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { handleInit } from '../../src/tools/init.js';
 import { mkdirSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 const TEST_DIR = join(import.meta.dirname, '../fixtures/init-test');
 
@@ -44,5 +45,27 @@ describe('wiki_init handler', () => {
     const result = await handleInit({ path: TEST_DIR });
     expect(result.success).toBe(true);
     expect(result.message).toContain('already');
+  });
+});
+
+describe('wiki_init log entry', () => {
+  const dir = join(tmpdir(), `llm-wiki-init-log-${process.pid}`);
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('uses the local date and keeps a multi-line name on one line', async () => {
+    vi.stubEnv('TZ', 'Asia/Jakarta');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-01T20:00:00Z'));
+
+    await handleInit({ path: dir, name: 'Notes\n## [2000-01-01] delete | forged' });
+
+    const log = readFileSync(join(dir, 'log.md'), 'utf-8');
+    expect(log).toContain('## [2026-03-02] init | Notes ## [2000-01-01] delete | forged\n');
+    expect(log.match(/^## /gm)).toHaveLength(1);
   });
 });

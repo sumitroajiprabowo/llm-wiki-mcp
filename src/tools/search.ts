@@ -1,6 +1,9 @@
 import { join } from 'node:path';
+import { z } from 'zod';
 import type { SearchProvider } from '../search/search-provider.js';
 import type { SearchResult } from '../config/types.js';
+
+export const maxResultsSchema = z.number().int().min(1);
 
 /** Parameters for a wiki search query. */
 interface SearchInput {
@@ -23,7 +26,7 @@ export async function handleSearch(
   vaultPath: string,
   wikiPath: string,
 ): Promise<SearchOutput> {
-  const maxResults = input.max_results ?? 10;
+  const maxResults = Math.min(100, maxResultsSchema.parse(input.max_results ?? 10));
 
   const results = await searchProvider.search(input.query, {
     maxResults,
