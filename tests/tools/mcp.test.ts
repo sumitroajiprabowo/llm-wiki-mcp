@@ -39,6 +39,7 @@ class ToolClient extends Protocol<BaseContext> {
 
 let vaultPath: string;
 let client: ToolClient;
+let instructions: string | undefined;
 
 beforeEach(async () => {
   vaultPath = mkdtempSync(join(tmpdir(), 'wiki-mcp-'));
@@ -52,14 +53,14 @@ async function connect() {
   await server.connect(remote);
   client = new ToolClient();
   await client.connect(local);
-  await client.request({
+  ({ instructions } = await client.request({
     method: 'initialize',
     params: {
       protocolVersion: LATEST_PROTOCOL_VERSION,
       clientInfo: { name: 'test', version: '1' },
       capabilities: {},
     },
-  });
+  }));
   await client.notification({ method: 'notifications/initialized' });
 }
 
@@ -124,9 +125,9 @@ it('marks both unsuccessful results and thrown errors as tools/call errors', asy
   }
 });
 
-it('advertises read-only and destructive annotations on all twelve tools', async () => {
+it('advertises read-only and destructive annotations on all thirteen tools', async () => {
   const { tools } = await client.request({ method: 'tools/list' });
-  expect(tools).toHaveLength(12);
+  expect(tools).toHaveLength(13);
   for (const { name, annotations } of tools) {
     expect(annotations, name).toMatchObject({
       readOnlyHint: [
@@ -139,6 +140,7 @@ it('advertises read-only and destructive annotations on all twelve tools', async
       destructiveHint: [
         'wiki_delete_page',
         'wiki_update_page',
+        'wiki_edit_page',
         'wiki_restore_page',
         'wiki_purge_history',
         'wiki_rebuild_index',
@@ -447,6 +449,29 @@ it('checks expected_hash and returns hashes through the tools', async () => {
     expect((result.content[0] as { text: string }).text).toMatch(/read the page again/i);
   }
   expect((await callJson('wiki_read_page', { path })).content).toBe('Second');
+});
+
+it('edits part of a page and tells the model to prefer that', async () => {
+  const { path, hash } = await callJson('wiki_create_page', { title: 'Edit', content: 'a\nb\n' });
+  const args = { path, old_text: 'b', new_text: '', expected_hash: hash };
+  const edited = await callJson('wiki_edit_page', args);
+  const appended = await callJson('wiki_edit_page', { path, append: 'c' });
+  expect(appended.hash).not.toBe(edited.hash);
+  const page = await callJson('wiki_read_page', { path });
+  expect(page).toMatchObject({ content: 'a\n\nc', hash: appended.hash });
+
+  for (const [edit, message] of [
+    [{ old_text: 'missing', new_text: 'x' }, /not found/],
+    [{ old_text: '\n', new_text: 'x' }, /more than once/],
+    [{ old_text: 'a', new_text: 'x', append: 'y' }, /either/],
+    [{ append: 'x', expected_hash: hash }, /read the page again/i],
+  ] as const) {
+    const result = await client.call('wiki_edit_page', { path, ...edit });
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toMatch(message);
+  }
+  expect((await callJson('wiki_read_page', { path })).hash).toBe(appended.hash);
+  expect(instructions).toContain('wiki_edit_page');
 });
 
 it('takes either a path or all: true to purge history', async () => {

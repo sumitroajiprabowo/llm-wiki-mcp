@@ -118,6 +118,7 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_create_page` | Create a new wiki page with frontmatter and typed content, optionally at a `path` such as `wiki/topics/page.md` |
 | `wiki_read_page` | Read a wiki page by title or path. The result includes a `hash` of the file |
 | `wiki_update_page` | Update an existing wiki page. Pass the page's `hash` as `expected_hash` to fail if it changed since you read it |
+| `wiki_edit_page` | Change part of a page without resending the rest: replace `old_text`, which must occur exactly once, with `new_text`, or add `append` at the end. Accepts `expected_hash` as well |
 | `wiki_delete_page` | Delete a wiki page and report broken links. Accepts `expected_hash` as well |
 | `wiki_search` | Search across wiki pages by keyword. `tags` (a page must have all of them) and `type` narrow the results |
 | `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter and required fields, stale and missing index entries |
@@ -126,7 +127,7 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_purge_history` | Permanently delete saved versions of one page or of all pages |
 | `wiki_rebuild_index` | Compare `index.md` with the page files. Writes only with `apply: true` |
 
-Creating and updating a page also return its new `hash`. A `warning` in the result means that the page was saved or deleted, but `index.md` or `log.md` could not be updated.
+Creating, updating and editing a page also return its new `hash`. A `warning` in the result means that the page was saved or deleted, but `index.md` or `log.md` could not be updated.
 
 Writes replace files instead of editing them in place, so the folder of a page must be writable. Several servers can share one vault. They take turns writing with the lock file `.llm-wiki/lock`. If a server crashes and leaves the lock behind, writes fail with an error that names the file and its owner. Delete the file once that process is gone.
 

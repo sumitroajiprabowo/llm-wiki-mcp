@@ -8,6 +8,7 @@ import { handleInit } from './init.js';
 import { handleCreatePage } from './create-page.js';
 import { handleReadPage, MAX_OUTPUT_BYTES } from './read-page.js';
 import { handleUpdatePage } from './update-page.js';
+import { handleEditPage } from './edit-page.js';
 import { handleDeletePage } from './delete-page.js';
 import { handleIngest } from './ingest.js';
 import { filterSchema, handleSearch, maxResultsSchema } from './search.js';
@@ -176,7 +177,8 @@ export function registerTools(server: McpServer, services: Services): void {
     {
       annotations: { readOnlyHint: false, destructiveHint: true },
       title: 'Update Wiki Page',
-      description: 'Update an existing wiki page with new content',
+      description:
+        'Replace the whole content of an existing wiki page. To change part of it, use wiki_edit_page',
       inputSchema: z.object({
         path: z.string().describe('Path to the page, e.g. wiki/page.md'),
         content: z.string().describe('Full new markdown content including frontmatter'),
@@ -184,6 +186,35 @@ export function registerTools(server: McpServer, services: Services): void {
       }),
     },
     (input) => toolResult(handleUpdatePage(input, wikiManager)),
+  );
+
+  server.registerTool(
+    'wiki_edit_page',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      title: 'Edit Wiki Page',
+      description:
+        'Change part of an existing wiki page without resending the rest. Give either old_text and new_text to replace text, or append to add text at the end',
+      inputSchema: z.object({
+        path: z.string().describe('Path to the page, e.g. wiki/page.md'),
+        old_text: z
+          .string()
+          .optional()
+          .describe(
+            'Exact text to replace. Must occur exactly once in the page, frontmatter included',
+          ),
+        new_text: z
+          .string()
+          .optional()
+          .describe('Text to put in place of old_text. Empty deletes old_text'),
+        append: z
+          .string()
+          .optional()
+          .describe('Text to add at the end of the page, starting on a new line'),
+        expected_hash: expectedHash,
+      }),
+    },
+    (input) => toolResult(handleEditPage(input, wikiManager)),
   );
 
   server.registerTool(
