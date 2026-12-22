@@ -179,7 +179,7 @@ describe('index rebuild', () => {
 });
 
 describe('one resolver for read, lint and backlinks', () => {
-  const lint = () => handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const lint = () => handleLint(vault, DEFAULT_SCHEMA, links);
 
   it('treats only real entries of an unmarked index as stale', async () => {
     put(
@@ -215,7 +215,7 @@ describe('one resolver for read, lint and backlinks', () => {
 });
 
 describe('a page reached by another spelling of its path', () => {
-  const lint = () => handleLint({}, vault, DEFAULT_SCHEMA, links);
+  const lint = () => handleLint(vault, DEFAULT_SCHEMA, links);
 
   it.runIf(posixOnly)('keeps one index entry through a linked folder', async () => {
     mkdirSync(at('wiki/real'));

@@ -46,24 +46,19 @@ export function loadSchema(vaultPath: string): WikiSchema {
     throw new Error('paths.wiki must be a relative path within the vault.');
   }
 
-  // Merge each section independently so partial overrides don't wipe defaults
+  // Merge each section independently so partial overrides don't wipe defaults.
+  // Unknown settings, such as those of older versions, are ignored.
   return {
     name: parsed.name ?? DEFAULT_SCHEMA.name,
     version: parsed.version ?? DEFAULT_SCHEMA.version,
     linkStyle: parsed.linkStyle ?? DEFAULT_SCHEMA.linkStyle,
     paths: {
-      ...DEFAULT_SCHEMA.paths,
-      ...parsed.paths,
+      raw: parsed.paths?.raw ?? DEFAULT_SCHEMA.paths.raw,
       wiki,
     },
     pageTypes: parsed.pageTypes ?? DEFAULT_SCHEMA.pageTypes,
     tags: {
-      ...DEFAULT_SCHEMA.tags,
-      ...parsed.tags,
-    },
-    log: {
-      ...DEFAULT_SCHEMA.log,
-      ...parsed.log,
+      required: parsed.tags?.required ?? DEFAULT_SCHEMA.tags.required,
     },
   };
 }

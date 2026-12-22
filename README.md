@@ -120,7 +120,7 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_update_page` | Update an existing wiki page. Pass the page's `hash` as `expected_hash` to fail if it changed since you read it |
 | `wiki_delete_page` | Delete a wiki page and report broken links. Accepts `expected_hash` as well |
 | `wiki_search` | Search across wiki pages by keyword |
-| `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter, stale and missing index entries. The `scope` option has no effect yet: `recent` runs the same full check as `full` |
+| `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter and required fields, stale and missing index entries |
 | `wiki_page_history` | List saved earlier versions of a page, including a deleted one |
 | `wiki_restore_page` | Restore a saved version and its index entry. The current content is saved first |
 | `wiki_purge_history` | Permanently delete saved versions of one page or of all pages |
@@ -162,7 +162,7 @@ Only requests for `localhost` are accepted. Behind a reverse proxy, add its host
 
 llm-wiki-mcp supports two search backends:
 
-- **qmd** (optional) -- if [qmd](https://github.com/tobi/qmd) is on PATH, llm-wiki-mcp uses it for ranked keyword search. Add your wiki once with `qmd collection add /path/to/vault/wiki --name my-wiki`, and run `qmd update` to index new pages. If qmd finds nothing in this wiki, simple search is used.
+- **qmd** (optional) -- if [qmd](https://github.com/tobi/qmd) is on PATH, llm-wiki-mcp uses it for ranked keyword search. Add your wiki once with `qmd collection add /path/to/vault/wiki --name my-wiki`, and run `qmd update` to index new pages. Simple search results are merged in by rank, so pages that qmd has not indexed yet are found too.
 - **Simple** (default fallback) -- case-insensitive substring search across page titles, tags, and content. No external dependencies.
 
 ## Configuration
@@ -176,7 +176,6 @@ linkStyle: "wikilink"        # or "markdown"
 paths:
   raw: "raw"
   wiki: "wiki"
-  assets: "raw/assets"
 pageTypes:
   source:
     description: "Summary of a raw source document"
@@ -190,15 +189,16 @@ pageTypes:
   comparison:
     description: "Comparison between concepts/entities"
     requiredFields: [title, type, subjects, created]
+tags:
+  required: false # true: wiki_lint reports pages without a tag
 ```
 
 Customize the page types, link style, and wiki folder (`paths.wiki`) to fit your domain. `wiki_ingest` returns the page types and their `requiredFields` to the LLM as guidance.
 
-Some settings are accepted but not applied yet:
-
-- `requiredFields` is not checked when pages are created, updated, or linted.
-- `tags.required`, `tags.suggested`, and `log.prefix` have no effect. Log entries always use `## [date] operation | title`.
-- `paths.raw` and `paths.assets` have no effect. `wiki_ingest` reads any path inside the vault.
+- `wiki_lint` lists pages with missing or empty `requiredFields` under `missing_fields`, and also pages without a tag (including pages without frontmatter) when `tags.required` is `true`. Pages are still saved when fields are missing.
+- `paths.raw` is the source folder. It can have a hidden name or be a symlink to a folder outside the vault. `wiki_ingest` also reads other visible files in the vault.
+- `paths.assets`, `tags.suggested`, and `log.prefix` were removed because they had no effect. Config files that still contain them load as before.
+- `wiki_init` applies the new settings to the session that calls it. Other open sessions keep the old ones until they reconnect. Restart the server after you edit `.wiki-schema.yaml` yourself.
 
 ## Vault Structure
 

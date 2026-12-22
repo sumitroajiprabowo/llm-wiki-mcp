@@ -35,7 +35,7 @@ afterEach(() => {
 describe('pages with invalid frontmatter', () => {
   it('are reported by lint every time', async () => {
     for (let run = 0; run < 2; run++) {
-      const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+      const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
       expect(result.invalid_frontmatter.map((p) => p.path)).toEqual(['wiki/broken.md']);
       expect(result.pages_without_frontmatter).toEqual([]);
     }

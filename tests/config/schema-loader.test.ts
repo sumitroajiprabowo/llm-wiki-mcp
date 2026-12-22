@@ -37,6 +37,20 @@ paths:
     expect(schema.pageTypes).toEqual(DEFAULT_SCHEMA.pageTypes);
   });
 
+  it('loads a config with settings that no longer exist, and ignores them', () => {
+    const old = {
+      paths: { raw: 'sources', assets: 'img' },
+      tags: { required: true, suggested: ['a'] },
+      log: { prefix: 'x' },
+    };
+    writeFileSync(join(TEST_DIR, '.wiki-schema.yaml'), JSON.stringify(old));
+    expect(loadSchema(TEST_DIR)).toEqual({
+      ...DEFAULT_SCHEMA,
+      paths: { raw: 'sources', wiki: 'wiki' },
+      tags: { required: true },
+    });
+  });
+
   it.each(['/', '/tmp/wiki', './C:/wiki', 'C:\\wiki', '..', 'a/../../wiki', '..\\wiki'])(
     'rejects an absolute or escaping paths.wiki of %j',
     (wiki) => {

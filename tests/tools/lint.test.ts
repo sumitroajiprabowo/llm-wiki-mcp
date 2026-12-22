@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { handleLint } from '../../src/tools/lint.js';
+import { IndexManager } from '../../src/core/index-manager.js';
 import { LinkResolver } from '../../src/core/link-resolver.js';
 import { DEFAULT_SCHEMA } from '../../src/config/types.js';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ describe('wiki_lint handler', () => {
     );
 
     const linkResolver = new LinkResolver('wikilink', 'wiki');
-    const result = await handleLint({ scope: 'full' }, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.orphan_pages).toContain('wiki/page-a.md');
     expect(result.orphan_pages).toContain('wiki/page-c.md');
     expect(result.orphan_pages).not.toContain('wiki/page-b.md');
@@ -47,14 +48,14 @@ describe('wiki_lint handler', () => {
       'utf-8',
     );
     const linkResolver = new LinkResolver('wikilink', 'wiki');
-    const result = await handleLint({ scope: 'full' }, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.broken_links).toContainEqual({ from: 'wiki/linker.md', to: 'Nonexistent Page' });
   });
 
   it('detects pages without frontmatter', async () => {
     writeFileSync(join(WIKI_DIR, 'no-fm.md'), '# No Frontmatter\n\nJust content.', 'utf-8');
     const linkResolver = new LinkResolver('wikilink', 'wiki');
-    const result = await handleLint({ scope: 'full' }, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.pages_without_frontmatter).toContain('wiki/no-fm.md');
   });
 
@@ -69,7 +70,7 @@ describe('wiki_lint handler', () => {
       writeFileSync(join(WIKI_DIR, file), `---\ntitle: "${title}"\n---\n`, 'utf-8');
     }
     const linkResolver = new LinkResolver('wikilink', 'wiki');
-    const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'Gone' }]);
     expect(result.orphan_pages).toEqual(['wiki/a.md']);
   });
@@ -84,7 +85,7 @@ describe('wiki_lint handler', () => {
     writeFileSync(join(WIKI_DIR, 'b.md'), '---\ntitle: B\n---\n', 'utf-8');
     writeFileSync(join(WIKI_DIR, 'sub/my page.md'), '---\ntitle: C\n---\n[up](../b.md)', 'utf-8');
     const linkResolver = new LinkResolver('markdown', 'wiki');
-    const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'wiki/gone.md' }]);
     expect(result.orphan_pages).toEqual(['wiki/a.md']);
   });
@@ -109,8 +110,79 @@ describe('wiki_lint handler', () => {
       writeFileSync(join(WIKI_DIR, file), content);
     }
     const linkResolver = new LinkResolver('wikilink', 'wiki');
-    const result = await handleLint({}, TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
     expect(result.broken_links).toEqual([{ from: 'wiki/a.md', to: 'Gone' }]);
     expect(result.orphan_pages).toEqual(['wiki/a.md']);
+  });
+
+  it('reports required fields that are missing or empty', async () => {
+    const pages = {
+      'complete.md': '---\ntitle: A\ntype: concept\ntags: [x]\ncreated: 2026-01-01\n---\n',
+      'empty.md': '---\ntitle: B\ntype: concept\ntags: []\ncreated:\n---\n',
+      'indexed.md': '---\ntitle: C\n---\n',
+      'custom.md': '---\ntitle: D\ntype: custom\n---\n',
+      'plain.md': 'No frontmatter.',
+    };
+    for (const [file, content] of Object.entries(pages)) {
+      writeFileSync(join(WIKI_DIR, file), content);
+    }
+    writeFileSync(
+      join(TEST_DIR, 'index.md'),
+      '# Wiki Index\n\n## Sources\n\n- [[C]] — c <!-- path: wiki/indexed.md -->\n',
+    );
+    const linkResolver = new LinkResolver('wikilink', 'wiki');
+    const byType = [
+      { path: 'wiki/empty.md', fields: ['tags', 'created'] },
+      { path: 'wiki/indexed.md', fields: ['type', 'source_path', 'created'] },
+    ];
+    const result = await handleLint(TEST_DIR, DEFAULT_SCHEMA, linkResolver);
+    expect(result.missing_fields).toEqual(byType);
+
+    const strict = { ...DEFAULT_SCHEMA, tags: { required: true } };
+    expect((await handleLint(TEST_DIR, strict, linkResolver)).missing_fields).toEqual([
+      { path: 'wiki/custom.md', fields: ['tags'] },
+      byType[0],
+      { path: 'wiki/indexed.md', fields: [...byType[1].fields, 'tags'] },
+      { path: 'wiki/plain.md', fields: ['tags'] },
+    ]);
+  });
+
+  it('handles a page type without settings, and prefers the exact type name', async () => {
+    writeFileSync(join(WIKI_DIR, 'bare.md'), '---\ntype: bare\n---\n');
+    writeFileSync(join(WIKI_DIR, 'note.md'), '---\ntype: note\ntitle: N\n---\n');
+    const schema = {
+      ...DEFAULT_SCHEMA,
+      pageTypes: {
+        bare: null as never,
+        Note: { requiredFields: ['owner'] },
+        note: { requiredFields: ['title'] },
+      },
+    };
+    const linkResolver = new LinkResolver('wikilink', 'wiki');
+    expect((await handleLint(TEST_DIR, schema, linkResolver)).missing_fields).toEqual([]);
+  });
+
+  it('checks an empty or capitalised type, and pages without frontmatter', async () => {
+    const page = (name: string, content: string) =>
+      writeFileSync(join(TEST_DIR, 'wiki', name), content);
+    page('capital.md', '---\ntitle: C\ntype: Concept\ntags: [a]\n---\n');
+    page('empty.md', '---\ntitle: E\ntype: ""\ntags: [a]\n---\n');
+    page('plain.md', '# Plain');
+    const linkResolver = new LinkResolver('wikilink', 'wiki');
+    await new IndexManager(TEST_DIR, linkResolver).addEntry({
+      path: 'wiki/empty.md',
+      title: 'Empty',
+      summary: '',
+      pageType: 'concept',
+    });
+    const strict = { ...DEFAULT_SCHEMA, tags: { required: true } };
+    const { missing_fields } = await handleLint(TEST_DIR, strict, linkResolver);
+    expect(missing_fields).toEqual(
+      expect.arrayContaining([
+        { path: 'wiki/capital.md', fields: ['created'] },
+        { path: 'wiki/empty.md', fields: ['type', 'created'] },
+        { path: 'wiki/plain.md', fields: ['tags'] },
+      ]),
+    );
   });
 });

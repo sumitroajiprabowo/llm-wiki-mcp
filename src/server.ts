@@ -5,12 +5,22 @@ import { LogManager } from './core/log-manager.js';
 import { IndexManager } from './core/index-manager.js';
 import { WikiManager } from './core/wiki-manager.js';
 import { detectSearchProvider } from './search/detect.js';
-import { registerTools } from './tools/index.js';
+import { registerTools, type Vault } from './tools/index.js';
 import { VERSION } from './version.js';
 
 /** Configuration required to spin up an MCP server instance. */
 export interface ServerConfig {
   vaultPath: string;
+}
+
+/** Loads the vault's .wiki-schema.yaml (or the defaults) and builds the services that use it. */
+function loadVault(vaultPath: string): Vault {
+  const schema = loadSchema(vaultPath);
+  const linkResolver = new LinkResolver(schema.linkStyle, schema.paths.wiki);
+  const logManager = new LogManager(vaultPath);
+  const indexManager = new IndexManager(vaultPath, linkResolver);
+  const wikiManager = new WikiManager(vaultPath, schema, linkResolver, indexManager, logManager);
+  return { schema, linkResolver, wikiManager };
 }
 
 /**
@@ -22,15 +32,6 @@ export interface ServerConfig {
 export async function createServer(config: ServerConfig): Promise<McpServer> {
   const { vaultPath } = config;
 
-  // Load the vault's .wiki-schema.yaml (or fall back to defaults)
-  const schema = loadSchema(vaultPath);
-
-  // Instantiate core services that tools depend on
-  const linkResolver = new LinkResolver(schema.linkStyle, schema.paths.wiki);
-  const logManager = new LogManager(vaultPath);
-  const indexManager = new IndexManager(vaultPath, linkResolver);
-  const wikiManager = new WikiManager(vaultPath, schema, linkResolver, indexManager, logManager);
-
   // Pick the best available full-text search backend (e.g., ripgrep)
   const searchProvider = await detectSearchProvider();
 
@@ -41,10 +42,8 @@ export async function createServer(config: ServerConfig): Promise<McpServer> {
 
   // Expose all wiki tools (create, read, update, delete, search, etc.)
   registerTools(server, {
-    wikiManager,
-    linkResolver,
+    loadVault: () => loadVault(vaultPath),
     searchProvider,
-    schema,
     vaultPath,
   });
 

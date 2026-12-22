@@ -7,11 +7,6 @@ import { listPages } from '../utils/list-pages.js';
 import { parsePage } from '../utils/parse-page.js';
 import { isInsideWiki } from '../utils/safe-path.js';
 
-/** Parameters for the lint operation. "recent" scope is reserved for future incremental checks. */
-interface LintInput {
-  scope?: 'full' | 'recent';
-}
-
 /** A directed link that points to a non-existent page. */
 interface BrokenLink {
   from: string;
@@ -24,6 +19,12 @@ interface InvalidPage {
   error: string;
 }
 
+/** A page without some of the frontmatter fields that the schema asks for. */
+interface MissingFields {
+  path: string;
+  fields: string[];
+}
+
 /** Comprehensive health-check results for the wiki vault. */
 interface LintOutput {
   orphan_pages: string[];
@@ -31,17 +32,22 @@ interface LintOutput {
   missing_pages: string[];
   pages_without_frontmatter: string[];
   invalid_frontmatter: InvalidPage[];
+  missing_fields: MissingFields[];
   stale_index_entries: string[];
   unindexed_pages: string[];
 }
 
+/** True for no value, blank text, and a list with nothing in it. */
+function isEmpty(value: unknown): boolean {
+  return [value].flat().every((item) => item == null || String(item).trim() === '');
+}
+
 /**
  * Performs a full health-check of the wiki vault by scanning every page
- * for structural issues: orphans, broken links, missing frontmatter,
+ * for structural issues: orphans, broken links, missing frontmatter or fields,
  * and stale index entries. Returns all findings in a single report.
  */
 export async function handleLint(
-  input: LintInput,
   vaultPath: string,
   schema: WikiSchema,
   linkResolver: LinkResolver,
@@ -55,6 +61,7 @@ export async function handleLint(
       missing_pages: [],
       pages_without_frontmatter: [],
       invalid_frontmatter: [],
+      missing_fields: [],
       stale_index_entries: [],
       unindexed_pages: [],
     };
@@ -72,6 +79,22 @@ export async function handleLint(
   const brokenLinks: BrokenLink[] = [];
   const pagesWithoutFrontmatter: string[] = [];
   const invalidFrontmatter: InvalidPage[] = [];
+  const missingFields: MissingFields[] = [];
+  const indexedTypes = new Map(entries.map((e) => [e.path, e.pageType]));
+
+  function checkFields(file: string, data: Record<string, unknown>) {
+    // A page can be created with a type that is only stored in the index
+    const type = String(data.type || indexedTypes.get(file));
+    const config = Object.hasOwn(schema.pageTypes, type)
+      ? schema.pageTypes[type]
+      : Object.entries(schema.pageTypes).find(
+          ([key]) => key.toLowerCase() === type.toLowerCase(),
+        )?.[1];
+    const required = new Set([config?.requiredFields ?? []].flat());
+    if (schema.tags.required) required.add('tags');
+    const fields = [...required].filter((field) => isEmpty(data[field]));
+    if (fields.length > 0) missingFields.push({ path: file, fields });
+  }
 
   for (const file of files) {
     const absPath = join(vaultPath, file);
@@ -84,6 +107,9 @@ export async function handleLint(
       invalidFrontmatter.push({ path: file, error: parsed.error });
     } else if (Object.keys(parsed.data).length === 0) {
       pagesWithoutFrontmatter.push(file);
+      checkFields(file, parsed.data);
+    } else {
+      checkFields(file, parsed.data);
     }
   }
 
@@ -141,6 +167,7 @@ export async function handleLint(
     missing_pages: Array.from(missingPagesSet),
     pages_without_frontmatter: pagesWithoutFrontmatter,
     invalid_frontmatter: invalidFrontmatter,
+    missing_fields: missingFields,
     stale_index_entries: staleIndexEntries,
     unindexed_pages: files.filter((file) => !indexedPages.has(file)),
   };

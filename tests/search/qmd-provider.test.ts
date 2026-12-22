@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { QmdProvider } from '../../src/search/qmd-provider.js';
 
@@ -36,9 +36,24 @@ describe('QmdProvider', () => {
       './topics/page.md',
       join(WIKI_DIR, 'topics/page.md'),
     );
-    const page = { path: 'topics/page.md', title: 'My Page', snippet: 'From qmd.', score: 0.5 };
-    expect(await provider.search('softmax', options)).toEqual([page, page]);
+    const page = { path: 'topics/page.md', title: 'My Page', snippet: 'From qmd.', score: 1 };
+    expect(await provider.search('softmax', options)).toEqual([page]);
     expect(await provider.search('softmax', { ...options, maxResults: 1 })).toEqual([page]);
+  });
+
+  it('merges in pages that qmd has not indexed yet, by rank', async () => {
+    writeFileSync(join(WIKI_DIR, 'new.md'), '---\ntitle: Softmax\n---\nNew.');
+    writeFileSync(join(WIKI_DIR, 'old.md'), 'Softmax softmax.');
+    const provider = withResults('./topics/page.md', './old.md');
+    const search = async (maxResults: number) =>
+      (await provider.search('softmax', { ...options, maxResults })).map((r) => [r.path, r.score]);
+    const merged = [
+      ['topics/page.md', 1],
+      ['new.md', 1],
+      ['old.md', 0.5],
+    ];
+    expect(await search(5)).toEqual(merged);
+    expect(await search(2)).toEqual(merged.slice(0, 2));
   });
 
   it.each([
@@ -48,6 +63,13 @@ describe('QmdProvider', () => {
   ])('uses simple search when qmd %s', async (_name, provider) => {
     const results = await provider.search('softmax', options);
     expect(results.map((r) => [r.path, r.snippet])).toEqual([['topics/page.md', 'Softmax.']]);
+  });
+
+  it('lists a page once when qmd spells its name differently', async ({ skip }) => {
+    // Only case-insensitive filesystems (macOS, Windows) resolve the old spelling
+    skip(!existsSync(join(WIKI_DIR, 'topics/PAGE.md')));
+    const results = await withResults('./topics/PAGE.md').search('softmax', options);
+    expect(results.map((r) => r.path)).toEqual(['topics/page.md']);
   });
 
   it('passes the query as one argument, even when it looks like an option', async () => {

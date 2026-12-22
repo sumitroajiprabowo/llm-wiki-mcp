@@ -18,12 +18,18 @@ const expectedHash = z
   .optional()
   .describe('Hash from when you last read or saved the page. Fails if the page changed since then');
 
-/** Core dependencies injected into every tool handler. */
-interface Services {
+/** The vault's settings and the services built from them. */
+export interface Vault {
   wikiManager: WikiManager;
   linkResolver: LinkResolver;
-  searchProvider: SearchProvider;
   schema: WikiSchema;
+}
+
+/** Core dependencies injected into every tool handler. */
+interface Services {
+  /** Reads the settings from disk. Called again after `wiki_init`. */
+  loadVault: () => Vault;
+  searchProvider: SearchProvider;
   vaultPath: string;
 }
 
@@ -79,7 +85,8 @@ async function toolResult(operation: Promise<object>, maxBytes = Infinity) {
  * Each tool delegates to a standalone handler so business logic stays testable in isolation.
  */
 export function registerTools(server: McpServer, services: Services): void {
-  const { wikiManager, linkResolver, searchProvider, schema, vaultPath } = services;
+  const { loadVault, searchProvider, vaultPath } = services;
+  let { wikiManager, linkResolver, schema } = loadVault();
 
   server.registerTool(
     'wiki_init',
@@ -93,7 +100,19 @@ export function registerTools(server: McpServer, services: Services): void {
         linkStyle: z.enum(['wikilink', 'markdown']).optional().describe('Link format'),
       }),
     },
-    (input, context) => toolResult(handleInit(input, context.http ? vaultPath : undefined)),
+    (input, context) =>
+      toolResult(
+        handleInit(input, context.http ? vaultPath : undefined).then((result) => {
+          try {
+            ({ wikiManager, linkResolver, schema } = loadVault());
+            return result;
+          } catch (error) {
+            // The vault was created; only this session's own settings could not be read again
+            const reason = error instanceof Error ? error.message : String(error);
+            return { ...result, warning: `Kept the previous settings of ${vaultPath}: ${reason}` };
+          }
+        }),
+      ),
   );
 
   server.registerTool(
@@ -270,11 +289,9 @@ export function registerTools(server: McpServer, services: Services): void {
       annotations: { readOnlyHint: true, destructiveHint: false },
       title: 'Lint Wiki',
       description:
-        'Health-check the wiki: find orphan pages, broken links, missing frontmatter, stale index entries, unindexed pages',
-      inputSchema: z.object({
-        scope: z.enum(['full', 'recent']).optional().describe('Scan scope: full or recent'),
-      }),
+        'Health-check the wiki: find orphan pages, broken links, missing frontmatter or required fields, stale index entries, unindexed pages',
+      inputSchema: z.object({}),
     },
-    (input) => toolResult(handleLint(input, vaultPath, schema, linkResolver), MAX_OUTPUT_BYTES),
+    () => toolResult(handleLint(vaultPath, schema, linkResolver), MAX_OUTPUT_BYTES),
   );
 }
