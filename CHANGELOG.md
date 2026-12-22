@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## 0.5.0
+
+Upgrade every client that shares a vault at the same time: older versions ignore the write lock and remove the `index.md` markers.
+
+### Added
+
+- `wiki_page_history`, `wiki_restore_page` and `wiki_purge_history`: the last 20 versions of each page are kept in `.llm-wiki/history`
+- `wiki_rebuild_index`, a dry run unless asked to apply
+- `expected_hash` on update, delete and restore; read, create and update return `hash`
+- `wiki_lint` reports `missing_fields` and `unindexed_pages`
+
+### Fixes
+
+- Sessions that share a vault take turns writing, so they no longer overwrite each other
+- Write pages and `index.md` atomically
+- Keep hand-written text in `index.md`, and never list a page twice
+- Treat a wiki folder at the vault root consistently
+- Apply new settings to the running session after `wiki_init`
+- Find pages that qmd has not indexed yet
+
+### Behaviour changes
+
+- The server writes only between the `llm-wiki:index` markers in `index.md`; the first write backs up an index without them
+- Removed options that had no effect: the `wiki_lint` scope, `log.prefix`, `paths.assets` and `tags.suggested`. Old config files are still accepted
+- With qmd, search scores are `1 / rank`
+- `wiki_read_page` also accepts a file name or path as the title
+
 ## 0.4.3
 
 ### Security
