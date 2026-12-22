@@ -14,11 +14,13 @@ const cli = buildSync({
   platform: 'node',
   write: false,
 }).outputFiles[0].text;
-const args = ['--input-type=module', '--eval', cli, '--', 'cli'];
+// The bundle goes through stdin: it is too long for a Windows command line
+const args = ['--input-type=module', '-', 'cli'];
 
 it('rejects unknown flags before starting a server in the current directory', () => {
   const result = spawnSync(process.execPath, [...args, '--vualt', 'somewhere'], {
     cwd: import.meta.dirname,
+    input: cli,
     encoding: 'utf8',
   });
   expect(result.status).toBe(1);
