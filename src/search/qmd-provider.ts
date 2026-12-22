@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve, sep, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { SearchResult, SearchOptions } from '../config/types.js';
 import type { SearchProvider } from './search-provider.js';
+import { matchesFilters } from './filters.js';
 import { SimpleProvider } from './simple-provider.js';
 import { parsePage } from '../utils/parse-page.js';
 import { isVaultFile } from '../utils/list-pages.js';
@@ -12,7 +13,7 @@ const execFileAsync = promisify(execFile);
 
 /** Runs qmd in the given folder and returns its output. Never uses a shell. */
 async function runQmd(args: string[], cwd?: string): Promise<string> {
-  const options = { cwd, timeout: 30_000, maxBuffer: 10 * 1024 * 1024 };
+  const options = { cwd, timeout: 30_000, maxBuffer: 100 * 1024 * 1024 };
   return (await execFileAsync('qmd', args, options)).stdout;
 }
 
@@ -66,9 +67,11 @@ export class QmdProvider implements SearchProvider {
   }
 
   private async searchQmd(query: string, options: SearchOptions): Promise<SearchResult[]> {
-    const { maxResults, wikiDir } = options;
-    // qmd searches all collections, so ask for extra results and keep those from this wiki
-    const limit = String(Math.max(maxResults * 5, 50));
+    const { maxResults, wikiDir, tags, type } = options;
+    // qmd searches all collections, so ask for extra results and keep those from this wiki.
+    // It does not know the filters, so then ask for all results (the limit that `--all` sets)
+    const filtered = Boolean(tags?.length) || type !== undefined;
+    const limit = String(filtered ? 100_000 : Math.max(maxResults * 5, 50));
     const args = ['search', '--full-path', '--json', '-n', limit, '--', query];
     const items = JSON.parse(await this.run(args, wikiDir)) as Record<string, unknown>[];
     const root = realpathSync.native(wikiDir);
@@ -80,9 +83,12 @@ export class QmdProvider implements SearchProvider {
         const path = relative(root, file);
         if (path.startsWith('..') || isAbsolute(path) || isVaultFile(root, file)) return [];
 
+        const page = parsePage(readFileSync(file, 'utf-8'));
+        if (!matchesFilters(page.data, options)) return [];
+
         return {
           path: path.split(sep).join('/'),
-          title: parsePage(readFileSync(file, 'utf-8')).title ?? String(item.title ?? path),
+          title: page.title ?? String(item.title ?? path),
           // Drop the line position that qmd puts before the text
           snippet: String(item.snippet ?? '').replace(/^@@.*@@.*\n+/, ''),
           score: Number(item.score ?? 0),
