@@ -1,9 +1,11 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WikiSchema } from '../config/types.js';
+import { IndexManager } from '../core/index-manager.js';
 import type { LinkResolver } from '../core/link-resolver.js';
 import { listPages } from '../utils/list-pages.js';
 import { parsePage } from '../utils/parse-page.js';
+import { isInsideWiki } from '../utils/safe-path.js';
 
 /** Parameters for the lint operation. "recent" scope is reserved for future incremental checks. */
 interface LintInput {
@@ -56,7 +58,10 @@ export async function handleLint(
     };
   }
 
-  const files = listPages(wikiDir).map((f) => `${schema.paths.wiki}/${f}`);
+  const entries = await new IndexManager(vaultPath, linkResolver).read();
+  const files = listPages(wikiDir)
+    .filter((f) => isInsideWiki(wikiDir, join(wikiDir, f)))
+    .map((f) => `${schema.paths.wiki}/${f}`);
 
   // First pass: build lookup maps
   const fileSet = new Set(files);
@@ -81,7 +86,7 @@ export async function handleLint(
   }
 
   // Second pass: follow every link, recording linked pages and broken links
-  const names = linkResolver.namePages(pages);
+  const names = linkResolver.namePages([...pages, ...entries.filter((e) => fileSet.has(e.path))]);
   const missingPagesSet = new Set<string>();
 
   for (const file of files) {
@@ -106,14 +111,20 @@ export async function handleLint(
 
   // Check the root index for links that point to deleted or renamed pages
   const staleIndexEntries: string[] = [];
-  const indexPath = join(vaultPath, 'index.md');
-  if (existsSync(indexPath)) {
-    const indexContent = readFileSync(indexPath, 'utf-8');
-    const indexLinks = linkResolver.parseLinks(indexContent);
-    for (const link of indexLinks) {
-      if (!linkResolver.resolveLink(link, 'index.md', fileSet, names)) {
-        staleIndexEntries.push(link.target);
+  for (const { title, path } of entries) {
+    if (path) {
+      const pagePath = path.replace(/^\//, '');
+      if (
+        pagePath.startsWith(`${schema.paths.wiki}/`) &&
+        pagePath.endsWith('.md') &&
+        !fileSet.has(pagePath)
+      ) {
+        staleIndexEntries.push(title);
       }
+    } else if (
+      !linkResolver.resolveLink({ raw: title, target: title }, 'index.md', fileSet, names)
+    ) {
+      staleIndexEntries.push(title);
     }
   }
 

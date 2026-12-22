@@ -7,22 +7,28 @@ import {
   mkdirSync,
   realpathSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import type { WikiSchema, PageData } from '../config/types.js';
-import type { LinkResolver } from './link-resolver.js';
+import { basename, dirname, join, posix, relative, sep } from 'node:path';
+import type { IndexEntry, WikiSchema, PageData } from '../config/types.js';
+import { normalizeName, type LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
 import type { LogManager } from './log-manager.js';
-import { safePath } from '../utils/safe-path.js';
+import { isInsideWiki, safePath } from '../utils/safe-path.js';
 import { listPages } from '../utils/list-pages.js';
 import { parseNewPage, parsePage } from '../utils/parse-page.js';
 
 /** Characters that break index entries or are not allowed in Windows file names. */
 const INVALID_PATH_CHARS = /[<>:"|?*\\]|\p{Cc}/u;
 
+function localDate(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
 /** Compares titles, ignoring case, surrounding whitespace, and how accents are encoded. */
 function isSameTitle(a: string | undefined, b: string): boolean {
-  const normalize = (title: string) => title.normalize('NFC').trim().toLowerCase();
-  return a !== undefined && normalize(a) === normalize(b);
+  return a !== undefined && normalizeName(a) === normalizeName(b);
 }
 
 /**
@@ -56,6 +62,9 @@ export class WikiManager {
     pageType?: string,
     path?: string,
   ): Promise<{ success: boolean; path: string; message: string }> {
+    if (typeof title !== 'string' || !title.trim()) {
+      throw new Error('Title must be a non-empty string');
+    }
     if (path === undefined && !this.linkResolver.slugify(title)) {
       throw new Error('Title has no letters or numbers to name the file after. Provide a path');
     }
@@ -72,17 +81,19 @@ export class WikiManager {
       };
     }
 
-    // Links refer to pages by title, so two pages with one title would be ambiguous
-    const sameTitle = await this.findByTitle(title);
-    if (sameTitle) {
-      return {
-        success: false,
-        path: sameTitle,
-        message: `A page titled "${title}" already exists: ${sameTitle}`,
-      };
-    }
-
     const parsed = parseNewPage(content);
+    // Either the index title or the frontmatter title can be used in a link.
+    for (const name of new Set([title, parsed.title])) {
+      if (name === undefined) continue;
+      const sameTitle = await this.findByTitle(name);
+      if (sameTitle) {
+        return {
+          success: false,
+          path: sameTitle,
+          message: `A page titled "${name}" already exists: ${sameTitle}`,
+        };
+      }
+    }
 
     mkdirSync(dirname(absPath), { recursive: true });
     // "wx" never overwrites a file or writes through a symlink
@@ -94,13 +105,12 @@ export class WikiManager {
     await this.indexManager.addEntry({
       title,
       path: relativePath,
-      pageType: pageType ?? (parsed.data.type as string) ?? 'other',
+      pageType: pageType ?? String(parsed.data.type ?? 'other'),
       summary,
     });
 
-    const today = new Date().toISOString().slice(0, 10);
     await this.logManager.append({
-      date: today,
+      date: localDate(),
       operation: 'create',
       title,
       details: `Created: ${relativePath}`,
@@ -127,6 +137,7 @@ export class WikiManager {
     if (!existsSync(absPath)) {
       throw new Error(`Page not found: ${relativePath}`);
     }
+    this.assertWikiPage(absPath);
 
     const raw = readFileSync(absPath, 'utf-8');
 
@@ -150,10 +161,20 @@ export class WikiManager {
     this.assertWikiPage(absPath);
 
     const parsed = parseNewPage(content);
-    const title = parsed.title ?? path;
-    writeFileSync(absPath, content, 'utf-8');
-
     const indexPath = this.toVaultPath(absPath);
+    if (parsed.title !== undefined && !isSameTitle(this.readTitle(indexPath), parsed.title)) {
+      const sameTitle = await this.findByTitle(parsed.title, absPath);
+      if (sameTitle) {
+        return {
+          success: false,
+          path,
+          message: `A page titled "${parsed.title}" already exists: ${sameTitle}`,
+        };
+      }
+    }
+
+    this.assertWikiPage(absPath);
+    writeFileSync(absPath, content, 'utf-8');
     if (this.listWikiFiles().includes(indexPath)) {
       const summary = this.extractSummary(parsed.body);
       await this.indexManager.updateEntry(
@@ -168,13 +189,11 @@ export class WikiManager {
       );
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-
     await this.logManager.append({
-      date: today,
+      date: localDate(),
       operation: 'update',
-      title,
-      details: `Updated: ${path}`,
+      title: parsed.title ?? indexPath,
+      details: `Updated: ${indexPath}`,
     });
 
     return { success: true, path, message: `Updated: ${path}` };
@@ -192,35 +211,39 @@ export class WikiManager {
     if (!existsSync(absPath)) {
       return { success: false, message: `Page not found: ${path}`, brokenLinks: [] };
     }
+    const entries = await this.indexManager.read();
     this.assertWikiPage(absPath);
 
     const raw = readFileSync(absPath, 'utf-8');
-    const title = parsePage(raw).title ?? path;
+    const indexPath = this.toVaultPath(absPath);
+    const title = parsePage(raw).title ?? indexPath;
 
-    const brokenLinks = this.findBacklinks(this.toVaultPath(absPath));
+    const brokenLinks = this.findBacklinks(indexPath, entries);
 
     unlinkSync(absPath);
-    await this.indexManager.removeEntry(this.toVaultPath(absPath));
+    await this.indexManager.removeEntry(indexPath);
 
-    const today = new Date().toISOString().slice(0, 10);
     await this.logManager.append({
-      date: today,
+      date: localDate(),
       operation: 'delete',
       title,
-      details: `Deleted: ${path}. Broken links in: ${brokenLinks.join(', ') || 'none'}`,
+      details: `Deleted: ${indexPath}. Broken links in: ${brokenLinks.join(', ') || 'none'}`,
     });
 
     return { success: true, message: `Deleted: ${path}`, brokenLinks };
   }
 
   /** Scans all wiki files to find other pages that link to the given page (backlinks). */
-  private findBacklinks(path: string): string[] {
+  private findBacklinks(path: string, entries: IndexEntry[]): string[] {
     const pages = this.listWikiFiles().map((file) => {
       const content = readFileSync(join(this.vaultPath, file), 'utf-8');
       return { path: posix.normalize(file), title: parsePage(content).title, content };
     });
     const files = new Set(pages.map((page) => page.path));
-    const names = this.linkResolver.namePages(pages);
+    const names = this.linkResolver.namePages([
+      ...pages,
+      ...entries.filter((e) => files.has(e.path)),
+    ]);
 
     return pages
       .filter((page) => page.path !== path)
@@ -234,19 +257,21 @@ export class WikiManager {
 
   /** Returns relative paths for all `.md` files in the wiki directory. */
   listWikiFiles(): string[] {
-    return listPages(this.wikiAbsDir).map((f) => `${this.schema.paths.wiki}/${f}`);
+    return listPages(this.wikiAbsDir)
+      .filter((f) => isInsideWiki(this.wikiAbsDir, join(this.wikiAbsDir, f)))
+      .map((f) => `${this.schema.paths.wiki}/${f}`);
   }
 
   /** Throws unless an existing file is a page in the wiki folder, so sources and settings stay safe. */
   private assertWikiPage(absPath: string): void {
     const segments = relative(this.wikiAbsDir, absPath).split(sep);
     const isPage = absPath.endsWith('.md') && !segments.some((s) => s.startsWith('.'));
-    // A symlinked folder could lead outside the wiki
-    const folder =
-      isPage && relative(realpathSync(this.wikiAbsDir), realpathSync(dirname(absPath)));
-
-    if (folder === false || folder.split(sep)[0] === '..' || isAbsolute(folder)) {
-      throw new Error(`Only .md pages in the ${this.schema.paths.wiki} folder can be changed`);
+    if (
+      !isPage ||
+      !isInsideWiki(this.wikiAbsDir, dirname(absPath)) ||
+      !isInsideWiki(this.wikiAbsDir, absPath)
+    ) {
+      throw new Error(`Only .md pages in the ${this.schema.paths.wiki} folder can be accessed`);
     }
   }
 
@@ -294,26 +319,41 @@ export class WikiManager {
     const defaultPath = this.defaultPath(title);
     const pageTitle = this.readTitle(defaultPath);
 
-    if (pageTitle === undefined || !isSameTitle(pageTitle, title)) {
-      return (await this.findByTitle(title)) ?? defaultPath;
+    if (isSameTitle(pageTitle, title)) return defaultPath;
+    const match = await this.findByTitle(title);
+    if (match) return match;
+
+    // A bare filename is only a fallback if slugifying did not discard punctuation.
+    if (
+      pageTitle === undefined &&
+      isSameTitle(title.trim().replace(/[\s-]+/g, '-'), this.linkResolver.slugify(title))
+    ) {
+      return defaultPath;
     }
-    return defaultPath;
+    throw new Error(`Page not found: ${title}`);
   }
 
   /** Finds an existing page by its frontmatter title, then by its title in the index. */
-  private async findByTitle(title: string): Promise<string | undefined> {
+  private async findByTitle(title: string, exclude?: string): Promise<string | undefined> {
     const files = this.listWikiFiles();
-    const match = files.find((file) => isSameTitle(this.readTitle(file), title));
+    // A symlink and its target refer to the same page during an update.
+    const otherPage = (file: string) =>
+      !exclude || realpathSync(join(this.vaultPath, file)) !== realpathSync(exclude);
+    const match = files.find((file) => isSameTitle(this.readTitle(file), title) && otherPage(file));
     if (match) return match;
 
     const entries = await this.indexManager.read();
-    return entries.find((e) => isSameTitle(e.title, title) && files.includes(e.path))?.path;
+    return entries.find(
+      (e) => isSameTitle(e.title, title) && files.includes(e.path) && otherPage(e.path),
+    )?.path;
   }
 
   /** Reads a page's frontmatter title, or undefined if it is missing or unreadable. */
   private readTitle(path: string): string | undefined {
     try {
-      return parsePage(readFileSync(join(this.vaultPath, path), 'utf-8')).title;
+      const absPath = join(this.vaultPath, path);
+      this.assertWikiPage(absPath);
+      return parsePage(readFileSync(absPath, 'utf-8')).title;
     } catch {
       return undefined;
     }

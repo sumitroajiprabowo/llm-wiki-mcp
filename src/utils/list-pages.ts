@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { isInsideWiki } from './safe-path.js';
 
-/** Checks that a symlink leads to an existing file. */
-function leadsToFile(path: string): boolean {
+/** Checks that a symlink leads to an existing file inside the original listing root. */
+function leadsToFile(root: string, path: string): boolean {
   try {
-    return statSync(path).isFile();
+    return isInsideWiki(root, path) && statSync(path).isFile();
   } catch {
     return false;
   }
@@ -17,16 +18,18 @@ function leadsToFile(path: string): boolean {
  * @returns Paths relative to `wikiDir`, always with forward slashes
  */
 export function listPages(wikiDir: string): string[] {
-  if (!existsSync(wikiDir)) return [];
+  return existsSync(wikiDir) ? listDirectory(wikiDir, wikiDir) : [];
+}
 
-  return readdirSync(wikiDir, { withFileTypes: true }).flatMap((entry) => {
+function listDirectory(root: string, dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (entry.name.startsWith('.')) return [];
     if (entry.isDirectory()) {
-      return listPages(`${wikiDir}/${entry.name}`).map((page) => `${entry.name}/${page}`);
+      return listDirectory(root, `${dir}/${entry.name}`).map((page) => `${entry.name}/${page}`);
     }
     if (!entry.name.endsWith('.md')) return [];
     const isFile =
-      entry.isFile() || (entry.isSymbolicLink() && leadsToFile(`${wikiDir}/${entry.name}`));
+      entry.isFile() || (entry.isSymbolicLink() && leadsToFile(root, `${dir}/${entry.name}`));
     return isFile ? [entry.name] : [];
   });
 }
