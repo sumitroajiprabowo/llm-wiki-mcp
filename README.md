@@ -120,7 +120,7 @@ Restart your client after adding the config. Once connected, you can use natural
 | `wiki_update_page` | Update an existing wiki page |
 | `wiki_delete_page` | Delete a wiki page and report broken links |
 | `wiki_search` | Search across wiki pages by keyword |
-| `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter |
+| `wiki_lint` | Health-check: orphan pages, broken links, missing frontmatter. The `scope` option has no effect yet: `recent` runs the same full check as `full` |
 
 ## Programmatic API
 
@@ -151,7 +151,7 @@ Only requests for `localhost` are accepted. Behind a reverse proxy, add its host
 llm-wiki-mcp supports two search backends:
 
 - **qmd** (optional) -- if [qmd](https://github.com/tobi/qmd) is on PATH, llm-wiki-mcp uses it for ranked keyword search. Add your wiki once with `qmd collection add /path/to/vault/wiki --name my-wiki`, and run `qmd update` to index new pages. If qmd finds nothing in this wiki, simple search is used.
-- **Simple** (default fallback) -- case-insensitive substring search across page content. No external dependencies.
+- **Simple** (default fallback) -- case-insensitive substring search across page titles, tags, and content. No external dependencies.
 
 ## Configuration
 
@@ -180,7 +180,13 @@ pageTypes:
     requiredFields: [title, type, subjects, created]
 ```
 
-Customize page types, required fields, link style, and log format to fit your domain.
+Customize the page types, link style, and wiki folder (`paths.wiki`) to fit your domain. `wiki_ingest` returns the page types and their `requiredFields` to the LLM as guidance.
+
+Some settings are accepted but not applied yet:
+
+- `requiredFields` is not checked when pages are created, updated, or linted.
+- `tags.required`, `tags.suggested`, and `log.prefix` have no effect. Log entries always use `## [date] operation | title`.
+- `paths.raw` and `paths.assets` have no effect. `wiki_ingest` reads any path inside the vault.
 
 ## Vault Structure
 
