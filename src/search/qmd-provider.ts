@@ -6,6 +6,7 @@ import type { SearchResult, SearchOptions } from '../config/types.js';
 import type { SearchProvider } from './search-provider.js';
 import { SimpleProvider } from './simple-provider.js';
 import { parsePage } from '../utils/parse-page.js';
+import { isVaultFile } from '../utils/list-pages.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -60,7 +61,7 @@ export class QmdProvider implements SearchProvider {
           // Throws for pages that were deleted after qmd indexed them
           const file = realpathSync(resolve(root, String(item.file)));
           const path = relative(root, file);
-          if (path.startsWith('..') || isAbsolute(path)) return [];
+          if (path.startsWith('..') || isAbsolute(path) || isVaultFile(root, file)) return [];
 
           return {
             path: path.split(sep).join('/'),

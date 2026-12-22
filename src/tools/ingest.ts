@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type { WikiSchema } from '../config/types.js';
 import { visibleFile } from './read-page.js';
 import { listPages } from '../utils/list-pages.js';
@@ -48,7 +48,7 @@ export async function handleIngest(
 
   // Collect existing wiki pages so the LLM can avoid creating duplicates
   const wikiDir = join(vaultPath, schema.paths.wiki);
-  const existingPages = listPages(wikiDir).map((f) => `${schema.paths.wiki}/${f}`);
+  const existingPages = listPages(wikiDir).map((f) => posix.join(schema.paths.wiki, f));
 
   return {
     content,

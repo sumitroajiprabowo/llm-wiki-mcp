@@ -15,7 +15,7 @@ import { normalizeName, type LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
 import type { LogManager } from './log-manager.js';
 import { isInsideWiki, safePath } from '../utils/safe-path.js';
-import { listPages } from '../utils/list-pages.js';
+import { isVaultFile, listPages } from '../utils/list-pages.js';
 import { parseNewPage, parsePage } from '../utils/parse-page.js';
 import { localDate } from '../utils/local-date.js';
 
@@ -103,6 +103,9 @@ export class WikiManager {
       const relativePath =
         path === undefined ? this.defaultPath(title) : this.resolveNewPagePath(path);
       const absPath = join(this.vaultPath, relativePath);
+      if (isVaultFile(this.wikiAbsDir, absPath)) {
+        throw new Error('index.md and log.md are not pages. Use another title or path');
+      }
 
       const alreadyExists = {
         success: false,
@@ -323,13 +326,16 @@ export class WikiManager {
   listWikiFiles(): string[] {
     return listPages(this.wikiAbsDir)
       .filter((f) => isInsideWiki(this.wikiAbsDir, join(this.wikiAbsDir, f)))
-      .map((f) => `${this.schema.paths.wiki}/${f}`);
+      .map((f) => posix.join(this.schema.paths.wiki, f));
   }
 
   /** Throws unless an existing file is a page in the wiki folder, so sources and settings stay safe. */
   private assertWikiPage(absPath: string): void {
     const segments = relative(this.wikiAbsDir, absPath).split(sep);
-    const isPage = absPath.endsWith('.md') && !segments.some((s) => s.startsWith('.'));
+    const isPage =
+      absPath.endsWith('.md') &&
+      !segments.some((s) => s.startsWith('.')) &&
+      !isVaultFile(this.wikiAbsDir, absPath);
     if (
       !isPage ||
       !isInsideWiki(this.wikiAbsDir, dirname(absPath)) ||
@@ -346,7 +352,7 @@ export class WikiManager {
 
   /** Returns the path a page gets when only its title is known. */
   private defaultPath(title: string): string {
-    return `${this.schema.paths.wiki}/${this.linkResolver.slugify(title)}.md`;
+    return posix.join(this.schema.paths.wiki, `${this.linkResolver.slugify(title)}.md`);
   }
 
   /** Validates a caller-supplied path for a new page and returns it normalized. */
@@ -365,6 +371,10 @@ export class WikiManager {
       throw new Error('Path must not contain hidden names or any of < > : " | ? * \\');
     }
 
+    if (isVaultFile(this.wikiAbsDir, absPath)) {
+      throw new Error('index.md and log.md in the vault root are not pages');
+    }
+
     // A symlinked folder could lead outside the wiki
     let parent = dirname(absPath);
     while (parent !== this.wikiAbsDir && !existsSync(parent)) parent = dirname(parent);
@@ -375,7 +385,7 @@ export class WikiManager {
       }
     }
 
-    return `${wikiDir}/${segments.join('/')}`;
+    return posix.join(wikiDir, ...segments);
   }
 
   /** Finds the page for a title, preferring the default location. */

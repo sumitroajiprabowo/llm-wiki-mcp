@@ -126,6 +126,8 @@ Creating and updating a page also return its new `hash`. A `warning` in the resu
 
 Writes replace files instead of editing them in place, so the folder of a page must be writable. Several servers can share one vault. They take turns writing with the lock file `.llm-wiki/lock`. If a server crashes and leaves the lock behind, writes fail with an error that names the file and its owner. Delete the file once that process is gone.
 
+In `index.md`, the server writes only between the `<!-- llm-wiki:index:start -->` and `<!-- llm-wiki:index:end -->` lines, so you can write anything outside them. On the first write to an index without these lines, it saves a copy as `index.md.bak` and moves the lines it generated into the block. If a marker line is missing or appears twice, writes leave `index.md` as it is until you fix it. Upgrade every client that shares a vault at the same time, because older versions remove the markers. Notes indented under a generated line stay outside the block, apart from their entry; the backup shows where they were.
+
 ## Programmatic API
 
 You can also use llm-wiki-mcp as a library:

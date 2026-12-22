@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { z } from 'zod';
 import type { SearchProvider } from '../search/search-provider.js';
 import type { SearchResult } from '../config/types.js';
@@ -33,5 +33,5 @@ export async function handleSearch(
     wikiDir: join(vaultPath, wikiPath),
   });
 
-  return { results: results.map((r) => ({ ...r, path: `${wikiPath}/${r.path}` })) };
+  return { results: results.map((r) => ({ ...r, path: posix.join(wikiPath, r.path) })) };
 }

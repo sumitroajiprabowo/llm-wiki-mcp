@@ -1,5 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type { WikiSchema } from '../config/types.js';
 import { IndexManager } from '../core/index-manager.js';
 import type { LinkResolver } from '../core/link-resolver.js';
@@ -61,7 +61,7 @@ export async function handleLint(
   const entries = await new IndexManager(vaultPath, linkResolver).read();
   const files = listPages(wikiDir)
     .filter((f) => isInsideWiki(wikiDir, join(wikiDir, f)))
-    .map((f) => `${schema.paths.wiki}/${f}`);
+    .map((f) => posix.join(schema.paths.wiki, f));
 
   // First pass: build lookup maps
   const fileSet = new Set(files);
@@ -111,14 +111,12 @@ export async function handleLint(
 
   // Check the root index for links that point to deleted or renamed pages
   const staleIndexEntries: string[] = [];
+  // Empty when the wiki is the vault root
+  const wikiPrefix = posix.join(schema.paths.wiki, '/').replace(/^\.\//, '');
   for (const { title, path } of entries) {
     if (path) {
       const pagePath = path.replace(/^\//, '');
-      if (
-        pagePath.startsWith(`${schema.paths.wiki}/`) &&
-        pagePath.endsWith('.md') &&
-        !fileSet.has(pagePath)
-      ) {
+      if (pagePath.startsWith(wikiPrefix) && pagePath.endsWith('.md') && !fileSet.has(pagePath)) {
         staleIndexEntries.push(title);
       }
     } else if (
