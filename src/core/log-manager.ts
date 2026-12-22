@@ -1,6 +1,8 @@
 // src/core/log-manager.ts
-import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { atomicWrite } from '../utils/atomic-write.js';
+import { withVaultLock } from '../utils/vault-lock.js';
 import type { LogEntry, LogFilter } from '../config/types.js';
 import { singleLineTitle } from './link-resolver.js';
 
@@ -18,23 +20,24 @@ const ENTRY_REGEX = /^## \[(\d{4}-\d{2}-\d{2})\] (\w+) \| (.+)$/;
 export class LogManager {
   private logPath: string;
 
-  constructor(vaultPath: string) {
+  constructor(private vaultPath: string) {
     this.logPath = join(vaultPath, 'log.md');
   }
 
   /** Appends a single log entry to the end of the log file, creating the file if needed. */
   async append(entry: LogEntry): Promise<void> {
-    if (!existsSync(this.logPath)) {
-      writeFileSync(this.logPath, LOG_HEADER + '\n', 'utf-8');
-    }
+    return withVaultLock(this.vaultPath, async () => {
+      const previous = existsSync(this.logPath)
+        ? readFileSync(this.logPath)
+        : Buffer.from(LOG_HEADER + '\n');
+      const title = singleLineTitle(entry.title);
+      let block = `\n## [${entry.date}] ${entry.operation} | ${title}\n`;
+      if (entry.details) {
+        block += `${singleLineTitle(entry.details)}\n`;
+      }
 
-    const title = singleLineTitle(entry.title);
-    let block = `\n## [${entry.date}] ${entry.operation} | ${title}\n`;
-    if (entry.details) {
-      block += `${singleLineTitle(entry.details)}\n`;
-    }
-
-    appendFileSync(this.logPath, block, 'utf-8');
+      await atomicWrite(this.logPath, Buffer.concat([previous, Buffer.from(block)]));
+    });
   }
 
   /** Reads and optionally filters log entries. Filters are applied in order: operation, since, limit. */

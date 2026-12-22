@@ -1,3 +1,4 @@
+import type { WriteResult } from '../config/types.js';
 import type { WikiManager } from '../core/wiki-manager.js';
 
 /** Parameters for creating a new wiki page. */
@@ -12,6 +13,6 @@ interface CreatePageInput {
 export async function handleCreatePage(
   input: CreatePageInput,
   wikiManager: WikiManager,
-): Promise<{ success: boolean; path: string; message: string }> {
+): Promise<WriteResult> {
   return wikiManager.createPage(input.title, input.content, input.pageType, input.path);
 }

@@ -1,14 +1,16 @@
 // src/core/wiki-manager.ts
-import {
-  readFileSync,
-  writeFileSync,
-  existsSync,
-  unlinkSync,
-  mkdirSync,
-  realpathSync,
-} from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, existsSync, unlinkSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
-import type { IndexEntry, WikiSchema, PageData } from '../config/types.js';
+import { atomicWrite } from '../utils/atomic-write.js';
+import { withVaultLock } from '../utils/vault-lock.js';
+import type {
+  DeleteResult,
+  IndexEntry,
+  WikiSchema,
+  PageData,
+  WriteResult,
+} from '../config/types.js';
 import { normalizeName, type LinkResolver } from './link-resolver.js';
 import type { IndexManager } from './index-manager.js';
 import type { LogManager } from './log-manager.js';
@@ -23,6 +25,40 @@ const INVALID_PATH_CHARS = /[<>:"|?*\\]|\p{Cc}/u;
 /** Compares titles, ignoring case, surrounding whitespace, and how accents are encoded. */
 function isSameTitle(a: string | undefined, b: string): boolean {
   return a !== undefined && normalizeName(a) === normalizeName(b);
+}
+
+function sha256(data: string | Buffer): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+/** Checks the file against the hash the caller last saw, if any. Returns the error message. */
+function findConflict(absPath: string, path: string, expectedHash?: string): string | undefined {
+  if (expectedHash === undefined || sha256(readFileSync(absPath)) === expectedHash.toLowerCase()) {
+    return undefined;
+  }
+  return `Page changed since it was read: ${path}. Read the page again before changing it`;
+}
+
+/**
+ * Updates the index and log after a page file has changed. The change can't be
+ * undone, so a failure is returned as a warning for the caller to pass on.
+ */
+async function record(
+  updateIndex: () => Promise<void>,
+  appendLog: () => Promise<void>,
+): Promise<{ warning?: string }> {
+  const failures: string[] = [];
+  for (const [file, write] of [
+    ['index.md', updateIndex],
+    ['log.md', appendLog],
+  ] as const) {
+    try {
+      await write();
+    } catch (err) {
+      failures.push(`${file} was not updated: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  return failures.length ? { warning: failures.join('; ') } : {};
 }
 
 /**
@@ -55,62 +91,77 @@ export class WikiManager {
     content: string,
     pageType?: string,
     path?: string,
-  ): Promise<{ success: boolean; path: string; message: string }> {
-    if (typeof title !== 'string' || !title.trim()) {
-      throw new Error('Title must be a non-empty string');
-    }
-    if (path === undefined && !this.linkResolver.slugify(title)) {
-      throw new Error('Title has no letters or numbers to name the file after. Provide a path');
-    }
+  ): Promise<WriteResult> {
+    return withVaultLock(this.vaultPath, async () => {
+      if (typeof title !== 'string' || !title.trim()) {
+        throw new Error('Title must be a non-empty string');
+      }
+      if (path === undefined && !this.linkResolver.slugify(title)) {
+        throw new Error('Title has no letters or numbers to name the file after. Provide a path');
+      }
 
-    const relativePath =
-      path === undefined ? this.defaultPath(title) : this.resolveNewPagePath(path);
-    const absPath = join(this.vaultPath, relativePath);
+      const relativePath =
+        path === undefined ? this.defaultPath(title) : this.resolveNewPagePath(path);
+      const absPath = join(this.vaultPath, relativePath);
 
-    if (existsSync(absPath)) {
-      return {
+      const alreadyExists = {
         success: false,
         path: relativePath,
         message: `Page already exists: ${relativePath}`,
       };
-    }
+      if (existsSync(absPath)) return alreadyExists;
 
-    const parsed = parseNewPage(content);
-    // Either the index title or the frontmatter title can be used in a link.
-    for (const name of new Set([title, parsed.title])) {
-      if (name === undefined) continue;
-      const sameTitle = await this.findByTitle(name);
-      if (sameTitle) {
-        return {
-          success: false,
-          path: sameTitle,
-          message: `A page titled "${name}" already exists: ${sameTitle}`,
-        };
+      const parsed = parseNewPage(content);
+      // Either the index title or the frontmatter title can be used in a link.
+      for (const name of new Set([title, parsed.title])) {
+        if (name === undefined) continue;
+        const sameTitle = await this.findByTitle(name);
+        if (sameTitle) {
+          return {
+            success: false,
+            path: sameTitle,
+            message: `A page titled "${name}" already exists: ${sameTitle}`,
+          };
+        }
       }
-    }
 
-    mkdirSync(dirname(absPath), { recursive: true });
-    // "wx" never overwrites a file or writes through a symlink
-    writeFileSync(absPath, content, { encoding: 'utf-8', flag: 'wx' });
+      mkdirSync(dirname(absPath), { recursive: true });
+      try {
+        await atomicWrite(absPath, content, { exclusive: true });
+      } catch (err) {
+        // Programs that don't use the lock, such as editors, can create the file first
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') return alreadyExists;
+        throw err;
+      }
 
-    const summary = this.extractSummary(parsed.body);
+      const summary = this.extractSummary(parsed.body);
 
-    // Prefer the explicit pageType argument, fall back to frontmatter `type`, then 'other'
-    await this.indexManager.addEntry({
-      title,
-      path: relativePath,
-      pageType: pageType ?? String(parsed.data.type ?? 'other'),
-      summary,
+      // Prefer the explicit pageType argument, fall back to frontmatter `type`, then 'other'
+      const entry = {
+        title,
+        path: relativePath,
+        pageType: pageType ?? String(parsed.data.type ?? 'other'),
+        summary,
+      };
+      const recorded = await record(
+        () => this.indexManager.addEntry(entry),
+        () =>
+          this.logManager.append({
+            date: localDate(),
+            operation: 'create',
+            title,
+            details: `Created: ${relativePath}`,
+          }),
+      );
+
+      return {
+        success: true,
+        path: relativePath,
+        message: `Created: ${relativePath}`,
+        hash: sha256(content),
+        ...recorded,
+      };
     });
-
-    await this.logManager.append({
-      date: localDate(),
-      operation: 'create',
-      title,
-      details: `Created: ${relativePath}`,
-    });
-
-    return { success: true, path: relativePath, message: `Created: ${relativePath}` };
   }
 
   /** Reads a wiki page by title or path. Throws if the page does not exist. */
@@ -133,98 +184,117 @@ export class WikiManager {
     }
     this.assertWikiPage(absPath);
 
-    const raw = readFileSync(absPath, 'utf-8');
+    const data = readFileSync(absPath);
+    const raw = data.toString('utf-8');
 
     return {
       content: raw,
       frontmatter: parsePage(raw).data,
       path: relativePath,
+      hash: sha256(data),
     };
   }
 
-  /** Overwrites an existing page's content, refreshes its index entry, and logs the update. */
-  async updatePage(
-    path: string,
-    content: string,
-  ): Promise<{ success: boolean; path: string; message: string }> {
-    const absPath = safePath(this.vaultPath, path);
+  /**
+   * Overwrites an existing page's content, refreshes its index entry, and logs the update.
+   * With `expectedHash`, fails if the file no longer has that SHA-256 hash.
+   */
+  async updatePage(path: string, content: string, expectedHash?: string): Promise<WriteResult> {
+    return withVaultLock(this.vaultPath, async () => {
+      const absPath = safePath(this.vaultPath, path);
 
-    if (!existsSync(absPath)) {
-      return { success: false, path, message: `Page not found: ${path}` };
-    }
-    this.assertWikiPage(absPath);
-
-    const parsed = parseNewPage(content);
-    const indexPath = this.toVaultPath(absPath);
-    if (parsed.title !== undefined && !isSameTitle(this.readTitle(indexPath), parsed.title)) {
-      const sameTitle = await this.findByTitle(parsed.title, absPath);
-      if (sameTitle) {
-        return {
-          success: false,
-          path,
-          message: `A page titled "${parsed.title}" already exists: ${sameTitle}`,
-        };
+      if (!existsSync(absPath)) {
+        return { success: false, path, message: `Page not found: ${path}` };
       }
-    }
+      this.assertWikiPage(absPath);
+      const conflict = findConflict(absPath, path, expectedHash);
+      if (conflict) return { success: false, path, message: conflict };
 
-    this.assertWikiPage(absPath);
-    writeFileSync(absPath, content, 'utf-8');
-    if (this.listWikiFiles().includes(indexPath)) {
-      const summary = this.extractSummary(parsed.body);
-      await this.indexManager.updateEntry(
-        indexPath,
-        {
-          summary,
-          // Keep the current title and type when the frontmatter does not set them
-          ...(parsed.title !== undefined && { title: parsed.title }),
-          ...(parsed.data.type != null && { pageType: String(parsed.data.type) }),
-        },
-        { title: basename(indexPath, '.md'), pageType: 'other', summary },
+      const parsed = parseNewPage(content);
+      const indexPath = this.toVaultPath(absPath);
+      if (parsed.title !== undefined && !isSameTitle(this.readTitle(indexPath), parsed.title)) {
+        const sameTitle = await this.findByTitle(parsed.title, absPath);
+        if (sameTitle) {
+          return {
+            success: false,
+            path,
+            message: `A page titled "${parsed.title}" already exists: ${sameTitle}`,
+          };
+        }
+      }
+
+      this.assertWikiPage(absPath);
+      await atomicWrite(absPath, content);
+      const updateIndex = async () => {
+        if (!this.listWikiFiles().includes(indexPath)) return;
+        const summary = this.extractSummary(parsed.body);
+        await this.indexManager.updateEntry(
+          indexPath,
+          {
+            summary,
+            // Keep the current title and type when the frontmatter does not set them
+            ...(parsed.title !== undefined && { title: parsed.title }),
+            ...(parsed.data.type != null && { pageType: String(parsed.data.type) }),
+          },
+          { title: basename(indexPath, '.md'), pageType: 'other', summary },
+        );
+      };
+      const recorded = await record(updateIndex, () =>
+        this.logManager.append({
+          date: localDate(),
+          operation: 'update',
+          title: parsed.title ?? indexPath,
+          details: `Updated: ${indexPath}`,
+        }),
       );
-    }
 
-    await this.logManager.append({
-      date: localDate(),
-      operation: 'update',
-      title: parsed.title ?? indexPath,
-      details: `Updated: ${indexPath}`,
+      return {
+        success: true,
+        path,
+        message: `Updated: ${path}`,
+        hash: sha256(content),
+        ...recorded,
+      };
     });
-
-    return { success: true, path, message: `Updated: ${path}` };
   }
 
   /**
    * Deletes a page, removes it from the index, and reports any files
    * that now contain broken links pointing to the deleted page.
+   * With `expectedHash`, fails if the file no longer has that SHA-256 hash.
    */
-  async deletePage(
-    path: string,
-  ): Promise<{ success: boolean; message: string; brokenLinks: string[] }> {
-    const absPath = safePath(this.vaultPath, path);
+  async deletePage(path: string, expectedHash?: string): Promise<DeleteResult> {
+    return withVaultLock(this.vaultPath, async () => {
+      const absPath = safePath(this.vaultPath, path);
 
-    if (!existsSync(absPath)) {
-      return { success: false, message: `Page not found: ${path}`, brokenLinks: [] };
-    }
-    const entries = await this.indexManager.read();
-    this.assertWikiPage(absPath);
+      if (!existsSync(absPath)) {
+        return { success: false, message: `Page not found: ${path}`, brokenLinks: [] };
+      }
+      this.assertWikiPage(absPath);
+      const conflict = findConflict(absPath, path, expectedHash);
+      if (conflict) return { success: false, message: conflict, brokenLinks: [] };
+      const entries = await this.indexManager.read();
 
-    const raw = readFileSync(absPath, 'utf-8');
-    const indexPath = this.toVaultPath(absPath);
-    const title = parsePage(raw).title ?? indexPath;
+      const raw = readFileSync(absPath, 'utf-8');
+      const indexPath = this.toVaultPath(absPath);
+      const title = parsePage(raw).title ?? indexPath;
 
-    const brokenLinks = this.findBacklinks(indexPath, entries);
+      const brokenLinks = this.findBacklinks(indexPath, entries);
 
-    unlinkSync(absPath);
-    await this.indexManager.removeEntry(indexPath);
+      unlinkSync(absPath);
+      const recorded = await record(
+        () => this.indexManager.removeEntry(indexPath),
+        () =>
+          this.logManager.append({
+            date: localDate(),
+            operation: 'delete',
+            title,
+            details: `Deleted: ${indexPath}. Broken links in: ${brokenLinks.join(', ') || 'none'}`,
+          }),
+      );
 
-    await this.logManager.append({
-      date: localDate(),
-      operation: 'delete',
-      title,
-      details: `Deleted: ${indexPath}. Broken links in: ${brokenLinks.join(', ') || 'none'}`,
+      return { success: true, message: `Deleted: ${path}`, brokenLinks, ...recorded };
     });
-
-    return { success: true, message: `Deleted: ${path}`, brokenLinks };
   }
 
   /** Scans all wiki files to find other pages that link to the given page (backlinks). */

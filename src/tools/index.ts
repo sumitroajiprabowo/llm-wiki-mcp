@@ -13,6 +13,11 @@ import { handleIngest } from './ingest.js';
 import { handleSearch, maxResultsSchema } from './search.js';
 import { handleLint } from './lint.js';
 
+const expectedHash = z
+  .string()
+  .optional()
+  .describe('Hash from when you last read or saved the page. Fails if the page changed since then');
+
 /** Core dependencies injected into every tool handler. */
 interface Services {
   wikiManager: WikiManager;
@@ -156,6 +161,7 @@ export function registerTools(server: McpServer, services: Services): void {
       inputSchema: z.object({
         path: z.string().describe('Path to the page, e.g. wiki/page.md'),
         content: z.string().describe('Full new markdown content including frontmatter'),
+        expected_hash: expectedHash,
       }),
     },
     (input) => toolResult(handleUpdatePage(input, wikiManager)),
@@ -169,6 +175,7 @@ export function registerTools(server: McpServer, services: Services): void {
       description: 'Delete a wiki page and report any broken links',
       inputSchema: z.object({
         path: z.string().describe('Path to the page to delete, e.g. wiki/page.md'),
+        expected_hash: expectedHash,
       }),
     },
     (input) => toolResult(handleDeletePage(input, wikiManager)),

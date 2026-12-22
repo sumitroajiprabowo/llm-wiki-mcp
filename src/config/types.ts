@@ -105,6 +105,28 @@ export interface PageData {
   frontmatter: Record<string, unknown>;
   /** Relative path of the page within the wiki directory. */
   path: string;
+  /** SHA-256 of the file bytes, accepted as `expected_hash` when changing the page. */
+  hash: string;
+}
+
+/** Outcome of creating or updating a page. */
+export interface WriteResult {
+  success: boolean;
+  path: string;
+  message: string;
+  /** SHA-256 of the saved file bytes. */
+  hash?: string;
+  /** Set when the page was saved but the index or log could not be updated. */
+  warning?: string;
+}
+
+/** Outcome of deleting a page. */
+export interface DeleteResult {
+  success: boolean;
+  message: string;
+  brokenLinks: string[];
+  /** Set when the page was deleted but the index or log could not be updated. */
+  warning?: string;
 }
 
 /**
