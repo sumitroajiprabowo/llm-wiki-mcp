@@ -27,6 +27,21 @@ describe('listPages', () => {
     expect(results.map((r) => r.path)).toEqual(['topics/page.md']);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'excludes outward links from listings and search',
+    async () => {
+      const wikiDir = join(TEST_DIR, 'topics');
+      const target = join(TEST_DIR, 'private.md');
+      writeFileSync(target, 'Confidential');
+      symlinkSync(target, join(wikiDir, 'link.md'));
+      expect(await new SimpleProvider().search('confidential', { maxResults: 5, wikiDir })).toEqual(
+        [],
+      );
+      expect(listPages(wikiDir)).toEqual(['page.md']);
+      expect(listPages(TEST_DIR)).toContain('topics/link.md');
+    },
+  );
+
   it('skips hidden files', () => {
     writeFileSync(join(TEST_DIR, '._page.md'), 'macOS metadata');
     expect(listPages(TEST_DIR)).toEqual(['topics/page.md']);

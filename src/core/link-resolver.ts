@@ -10,13 +10,18 @@ const MDLINK_REGEX = /\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\)/g;
 const ATTACHMENT_REGEX =
   /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf|mp3|wav|m4a|ogg|flac|mp4|webm|mov|mkv|canvas|base)$/i;
 
+/** Index entries and log headings store each title on a single line. */
+export function singleLineTitle(title: string): string {
+  return title.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ');
+}
+
 /** Makes page names comparable, ignoring case and how accents are encoded. */
-function normalizeName(name: string): string {
-  return name.normalize('NFC').trim().toLowerCase();
+export function normalizeName(name: string): string {
+  return singleLineTitle(name).normalize('NFC').trim().toLowerCase();
 }
 
 /** Returns the page a Markdown link points to, or undefined for web links, images, and headings. */
-function parsePagePath(url: string): string | undefined {
+export function parsePagePath(url: string): string | undefined {
   if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) return undefined;
 
   // Drop an optional title and heading: `page.md#part "Title"`

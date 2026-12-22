@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LogEntry, LogFilter } from '../config/types.js';
+import { singleLineTitle } from './link-resolver.js';
 
 /** Markdown header written at the top of a new log file. */
 const LOG_HEADER = '# Wiki Log\n';
@@ -27,9 +28,10 @@ export class LogManager {
       writeFileSync(this.logPath, LOG_HEADER + '\n', 'utf-8');
     }
 
-    let block = `\n## [${entry.date}] ${entry.operation} | ${entry.title}\n`;
+    const title = singleLineTitle(entry.title);
+    let block = `\n## [${entry.date}] ${entry.operation} | ${title}\n`;
     if (entry.details) {
-      block += `${entry.details}\n`;
+      block += `${singleLineTitle(entry.details)}\n`;
     }
 
     appendFileSync(this.logPath, block, 'utf-8');

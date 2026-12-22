@@ -1,8 +1,8 @@
 // src/core/index-manager.ts
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { constants, copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { IndexEntry } from '../config/types.js';
-import type { LinkResolver } from './link-resolver.js';
+import { parsePagePath, singleLineTitle, type LinkResolver } from './link-resolver.js';
 
 /** Markdown header written at the top of the generated index file. */
 const INDEX_HEADER = '# Wiki Index\n';
@@ -103,7 +103,7 @@ export class IndexManager {
     // Format: - <link> — <summary> <!-- path: <path> --> <!-- type: <type> -->
     // The type comment is only written for custom page types.
     const entryRegex =
-      /^- (?:\[\[((?:\[[^\]]*\]|[^[\]|])+)(?:\|[^\]]+)?\]\]|\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\))/;
+      /^[-*+] (?:\[\[((?:\[[^\]]*\]|[^[\]|])+)(?:\|[^\]]+)?\]\]|\[((?:\\.|\[[^\]]*\]|[^[\]\\])+)\]\(([^)]+)\))/;
     // Used for lines that were written by hand
     const linkRegex = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]|\[([^\]]+)\]\(([^)]+)\)/;
     const typeRegex = /\s*<!--\s*type:\s*([^>]+?)\s*-->\s*$/;
@@ -111,7 +111,7 @@ export class IndexManager {
 
     let currentType = '';
     // Invert CATEGORY_MAP so we can go from heading text back to page type
-    const categoryToType: Record<string, string> = {};
+    const categoryToType: Record<string, string> = Object.create(null);
     for (const [type, category] of Object.entries(CATEGORY_MAP)) {
       categoryToType[category] = type;
     }
@@ -123,7 +123,7 @@ export class IndexManager {
         continue;
       }
 
-      if (!line.startsWith('- ')) continue;
+      if (!/^[-*+] /.test(line)) continue;
 
       const link = line.match(entryRegex) ?? line.match(linkRegex);
       if (!link) continue;
@@ -136,9 +136,11 @@ export class IndexManager {
       rest = rest.replace(pathRegex, '');
 
       const [, wikiTitle, mdTitle, mdPath] = link;
+      // Path comments are literal vault paths. Only Markdown destinations are URLs.
+      const pagePath = path ?? (mdPath && parsePagePath(mdPath));
       entries.push({
         title: wikiTitle ?? mdTitle.replace(/\\([[\]\\])/g, '$1'),
-        path: path ? posix.normalize(path) : (mdPath ?? ''),
+        path: pagePath ? posix.normalize(pagePath) : (mdPath ?? ''),
         pageType: type ?? currentType,
         summary: rest.split(' — ').slice(1).join(' — ').trim(),
       });
@@ -149,7 +151,7 @@ export class IndexManager {
 
   /** Serializes entries to Markdown grouped by category and writes the index file. */
   private save(stored: StoredIndex): void {
-    const grouped: Record<string, IndexEntry[]> = {};
+    const grouped: Record<string, IndexEntry[]> = Object.create(null);
 
     for (const entry of stored.entries) {
       const category = headingFor(cleanType(entry.pageType));
@@ -173,7 +175,7 @@ export class IndexManager {
       content += `\n## ${category}\n\n`;
       for (const entry of entries) {
         // An entry is one line, so a title must not contain line breaks
-        const title = entry.title.replace(/\s*[\r\n]+\s*/g, ' ');
+        const title = singleLineTitle(entry.title);
         const link = this.linkResolver.createLink(title, undefined, entry.path);
         const type = cleanType(entry.pageType);
         const typeComment =
@@ -182,6 +184,14 @@ export class IndexManager {
       }
     }
 
+    const backup = `${this.indexPath}.bak`;
+    if (existsSync(this.indexPath) && !existsSync(backup)) {
+      try {
+        copyFileSync(this.indexPath, backup, constants.COPYFILE_EXCL);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+    }
     writeFileSync(this.indexPath, content, 'utf-8');
   }
 }
